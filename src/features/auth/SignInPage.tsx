@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
 import { getMissingConfigKeys } from '../../core/config';
 import { strings } from '../../strings/en';
 import { BrandLogo } from '../../ui/BrandLogo';
@@ -87,14 +86,6 @@ export function SignInPage() {
             </div>
           )}
 
-          <div className="w-full border-t border-[var(--color-surface-subtle)] pt-3">
-            <Link
-              to="/call-test"
-              className="inline-flex min-h-[44px] items-center text-[13px] font-medium text-[var(--color-cobalt)] hover:underline"
-            >
-              {strings.auth.callTestLink}
-            </Link>
-          </div>
         </div>
       </Card>
     </div>

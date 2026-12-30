@@ -1,6 +1,3 @@
-[functions.phase0-token]
-verify_jwt = false
-
 [functions.profile-api]
 verify_jwt = false
 
@@ -8,4 +5,19 @@ verify_jwt = false
 verify_jwt = false
 
 [functions.chat-api]
+verify_jwt = false
+
+[functions.start-call]
+verify_jwt = false
+
+[functions.join-call]
+verify_jwt = false
+
+[functions.end-call]
+verify_jwt = false
+
+[functions.livekit-webhook]
+verify_jwt = false
+
+[functions.calls-history]
 verify_jwt = false

@@ -3,7 +3,6 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { ProfileSetupPage } from './features/auth/ProfileSetupPage';
 import { SignInPage } from './features/auth/SignInPage';
 import { useAuth } from './features/auth/useAuth';
-import { Phase0CallView } from './features/calls/Phase0CallView';
 import { InviteAcceptPage } from './features/contacts/InviteAcceptPage';
 import { AppShell } from './ui/AppShell';
 import { Card } from './ui/Card';
@@ -54,7 +53,6 @@ export function App() {
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
         <Routes>
-          <Route path="/call-test" element={<Phase0CallView />} />
           <Route
             path="/invite/:code"
             element={

@@ -8,7 +8,7 @@ import {
   type FormEvent,
 } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, FileText, Paperclip, RotateCcw, Send } from 'lucide-react';
+import { ArrowLeft, FileText, Paperclip, Phone, RotateCcw, Send, Video } from 'lucide-react';
 import {
   getConversationDisplay,
   type AttachmentMeta,
@@ -37,6 +37,7 @@ interface ConversationViewProps {
   currentUserId: string;
   currentUserName: string;
   onlineUsers: Set<string>;
+  onStartCall?: (type: 'audio' | 'video') => void;
   onBack?: () => void;
 }
 
@@ -45,6 +46,7 @@ export function ConversationView({
   currentUserId,
   currentUserName,
   onlineUsers,
+  onStartCall,
   onBack,
 }: ConversationViewProps) {
   const client = getSupabaseClient();
@@ -403,6 +405,26 @@ export function ConversationView({
             {typingLabel ?? (isOtherOnline ? strings.chat.online : '')}
           </p>
         </div>
+        {onStartCall ? (
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => onStartCall('audio')}
+              aria-label={strings.calls.audioCallLabel}
+              className="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--color-surface-subtle)] text-[var(--color-cobalt)] hover:opacity-90"
+            >
+              <Phone className="h-5 w-5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => onStartCall('video')}
+              aria-label={strings.calls.videoCallLabel}
+              className="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--color-surface-subtle)] text-[var(--color-cobalt)] hover:opacity-90"
+            >
+              <Video className="h-5 w-5" />
+            </button>
+          </div>
+        ) : null}
       </header>
 
       {/* Messages */}
@@ -434,6 +456,18 @@ export function ConversationView({
             const attachmentUrl = msg.attachment?.storagePath
               ? signedUrls[msg.attachment.storagePath]
               : undefined;
+
+            if (msg.kind === 'call') {
+              return (
+                <div
+                  key={msg.id}
+                  className="mx-auto my-1 inline-flex items-center gap-2 rounded-full bg-[var(--color-surface)] px-3.5 py-1.5 text-[13px] text-[var(--color-text-muted)]"
+                >
+                  <Phone className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{msg.body}</span>
+                </div>
+              );
+            }
 
             return (
               <div

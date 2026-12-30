@@ -1,0 +1,97 @@
+import { useEffect } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import type { CallType } from '../../core/callStateMachine';
+import { getSupabaseClient, invokeAuthedApi } from '../auth/supabase';
+import { useCallStore } from './callStore';
+
+const RING_TIMEOUT_MS = 45_000;
+
+export function useCallSignaling(userId: string | null) {
+  const client = getSupabaseClient();
+  const queryClient = useQueryClient();
+  const status = useCallStore((s) => s.status);
+  const activeCall = useCallStore((s) => s.call);
+  const receiveIncoming = useCallStore((s) => s.receiveIncoming);
+  const endCall = useCallStore((s) => s.endCall);
+  const resetCall = useCallStore((s) => s.resetCall);
+
+  // Subscribe to private user channel for incoming call invitations and state updates
+  useEffect(() => {
+    if (!client || !userId) return;
+
+    const channel = client.channel(`user:${userId}`);
+
+    channel
+      .on('broadcast', { event: 'call_invite' }, ({ payload }) => {
+        const data = payload as {
+          callId: string;
+          conversationId: string;
+          roomName: string;
+          callType: CallType;
+          callerId: string;
+          callerName: string;
+          callerAvatarUrl: string | null;
+        };
+
+        receiveIncoming({
+          callId: data.callId,
+          conversationId: data.conversationId,
+          roomName: data.roomName,
+          callType: data.callType,
+          peerId: data.callerId,
+          peerName: data.callerName,
+          peerAvatarUrl: data.callerAvatarUrl,
+        });
+      })
+      .on('broadcast', { event: 'call_answered' }, ({ payload }) => {
+        const data = payload as { callId: string; answeredBy: string };
+        const current = useCallStore.getState();
+        // If another device of ours answered, stop ringing here
+        if (
+          current.status === 'incoming' &&
+          current.call?.callId === data.callId &&
+          data.answeredBy === userId
+        ) {
+          endCall('answered-elsewhere');
+          resetCall();
+        }
+      })
+      .on('broadcast', { event: 'call_ended' }, ({ payload }) => {
+        const data = payload as { callId: string; status: string };
+        const current = useCallStore.getState();
+        if (current.call?.callId === data.callId) {
+          endCall(data.status);
+          resetCall();
+        }
+        void queryClient.invalidateQueries({ queryKey: ['calls-history'] });
+        void queryClient.invalidateQueries({ queryKey: ['conversations'] });
+      })
+      .subscribe();
+
+    return () => {
+      void client.removeChannel(channel);
+    };
+  }, [client, endCall, queryClient, receiveIncoming, resetCall, userId]);
+
+  // 45-second ringing timeout -> mark as missed
+  useEffect(() => {
+    if (
+      (status !== 'outgoing' && status !== 'incoming') ||
+      !activeCall?.callId
+    ) {
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      void invokeAuthedApi('end-call', {
+        callId: activeCall.callId,
+        action: 'miss',
+      }).finally(() => {
+        endCall('missed');
+        resetCall();
+      });
+    }, RING_TIMEOUT_MS);
+
+    return () => window.clearTimeout(timer);
+  }, [activeCall?.callId, endCall, resetCall, status]);
+}

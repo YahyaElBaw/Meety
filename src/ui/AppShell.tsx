@@ -1,19 +1,19 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import {
-  MessageSquare,
-  Phone,
-  Settings,
-  Users,
-  Video,
-} from 'lucide-react';
+import { MessageSquare, Phone, Settings, Users } from 'lucide-react';
+import type { CallType } from '../core/callStateMachine';
 import {
   getConversationDisplay,
   type ConversationSummary,
 } from '../core/chatTypes';
-import { invokeAuthedApi } from '../features/auth/supabase';
+import { getPublicConfig, invokeAuthedApi } from '../features/auth/supabase';
 import type { UserProfile } from '../features/auth/useAuth';
+import { ActiveCallView } from '../features/calls/ActiveCallView';
+import { CallsHistoryView } from '../features/calls/CallsHistoryView';
+import { IncomingCallScreen } from '../features/calls/IncomingCallScreen';
+import { PreCallCheckModal } from '../features/calls/PreCallCheckModal';
+import { useCallStore, type SelectedDevices } from '../features/calls/callStore';
+import { useCallSignaling } from '../features/calls/useCallSignaling';
 import { ChatList } from '../features/chat/ChatList';
 import { ConversationView } from '../features/chat/ConversationView';
 import { useOnlineUsers } from '../features/chat/usePresence';
@@ -22,7 +22,6 @@ import { SettingsView } from '../features/settings/SettingsView';
 import { strings } from '../strings/en';
 import { Avatar } from './Avatar';
 import { BrandLogo } from './BrandLogo';
-import { Button } from './Button';
 import { EmptyState } from './EmptyState';
 
 type NavTab = 'chats' | 'calls' | 'people' | 'settings';
@@ -40,8 +39,14 @@ export function AppShell({ profile }: AppShellProps) {
   const [isOnline, setIsOnline] = useState(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true,
   );
+  const [startingCall, setStartingCall] = useState(false);
+  const [startCallError, setStartCallError] = useState<string | null>(null);
 
   const onlineUsers = useOnlineUsers(profile.id);
+  useCallSignaling(profile.id);
+
+  const callState = useCallStore();
+  const publicConfig = getPublicConfig();
 
   useEffect(() => {
     const onOnline = () => setIsOnline(true);
@@ -77,6 +82,113 @@ export function AppShell({ profile }: AppShellProps) {
     },
   });
 
+  const handleConfirmPreCall = async (devices: SelectedDevices) => {
+    const target = callState.preCallTarget;
+    if (!target) return;
+    setStartCallError(null);
+    setStartingCall(true);
+
+    try {
+      const res = await invokeAuthedApi<{
+        callId: string;
+        roomName: string;
+        token: string;
+        url: string | null;
+        joinedExisting: boolean;
+      }>('start-call', {
+        conversationId: target.conversationId,
+        type: target.callType,
+      });
+
+      const livekitUrl = res.url || publicConfig.livekitUrl;
+      callState.startOutgoing(
+        {
+          callId: res.callId,
+          conversationId: target.conversationId,
+          roomName: res.roomName,
+          callType: target.callType,
+          peerId: target.peerId,
+          peerName: target.peerName,
+          peerAvatarUrl: target.peerAvatarUrl,
+        },
+        res.token,
+        livekitUrl,
+        devices,
+      );
+
+      if (res.joinedExisting) {
+        callState.acceptIncoming(res.token, livekitUrl);
+      }
+    } catch (err) {
+      setStartCallError(
+        err instanceof Error ? err.message : 'Could not start call.',
+      );
+    } finally {
+      setStartingCall(false);
+    }
+  };
+
+  const handleAnswerIncoming = async () => {
+    const call = callState.call;
+    if (!call) return;
+    try {
+      const res = await invokeAuthedApi<{
+        callId: string;
+        roomName: string;
+        token: string;
+        url: string | null;
+      }>('join-call', { callId: call.callId });
+      callState.acceptIncoming(res.token, res.url || publicConfig.livekitUrl);
+    } catch {
+      callState.endCall('failed');
+      callState.resetCall();
+    }
+  };
+
+  const handleDeclineIncoming = async () => {
+    const call = callState.call;
+    if (!call) return;
+    try {
+      await invokeAuthedApi('end-call', {
+        callId: call.callId,
+        action: 'decline',
+      });
+    } finally {
+      callState.endCall('declined');
+      callState.resetCall();
+    }
+  };
+
+  const handleLeaveOrCancelCall = async () => {
+    const call = callState.call;
+    const status = callState.status;
+    callState.endCall('ended');
+    callState.resetCall();
+    if (!call) return;
+
+    const action = status === 'outgoing' ? 'cancel' : 'leave';
+    await invokeAuthedApi('end-call', { callId: call.callId, action }).catch(
+      () => {},
+    );
+    void queryClient.invalidateQueries({ queryKey: ['calls-history'] });
+    void queryClient.invalidateQueries({ queryKey: ['conversations'] });
+  };
+
+  const openPreCallForConversation = (
+    conv: ConversationSummary,
+    callType: CallType,
+  ) => {
+    const display = getConversationDisplay(conv, profile.id);
+    setStartCallError(null);
+    callState.openPreCall({
+      conversationId: conv.id,
+      peerId: display.otherId ?? conv.id,
+      peerName: display.title,
+      peerAvatarUrl: display.avatarUrl,
+      callType,
+    });
+  };
+
   const conversations = conversationsQuery.data?.conversations ?? [];
   const activeConversation =
     conversations.find((c) => c.id === selectedConversationId) ?? null;
@@ -106,15 +218,18 @@ export function AppShell({ profile }: AppShellProps) {
     }
     if (activeTab === 'calls') {
       return (
-        <EmptyState
-          icon={<Video className="h-6 w-6" aria-hidden="true" />}
-          title={strings.empty.callsTitle}
-          description={strings.empty.callsBody}
-          action={
-            <Link to="/call-test">
-              <Button type="button">{strings.empty.callsAction}</Button>
-            </Link>
-          }
+        <CallsHistoryView
+          currentUserId={profile.id}
+          onCallBack={(item) => {
+            setStartCallError(null);
+            callState.openPreCall({
+              conversationId: item.conversationId,
+              peerId: item.peer.id,
+              peerName: item.peer.displayName,
+              peerAvatarUrl: item.peer.avatarUrl,
+              callType: item.type,
+            });
+          }}
         />
       );
     }
@@ -125,6 +240,9 @@ export function AppShell({ profile }: AppShellProps) {
           currentUserId={profile.id}
           currentUserName={profile.display_name || profile.username || 'User'}
           onlineUsers={onlineUsers}
+          onStartCall={(type) =>
+            openPreCallForConversation(activeConversation, type)
+          }
         />
       );
     }
@@ -146,6 +264,9 @@ export function AppShell({ profile }: AppShellProps) {
             currentUserId={profile.id}
             currentUserName={profile.display_name || profile.username || 'User'}
             onlineUsers={onlineUsers}
+            onStartCall={(type) =>
+              openPreCallForConversation(activeConversation, type)
+            }
             onBack={() => setSelectedConversationId(null)}
           />
         );
@@ -185,7 +306,6 @@ export function AppShell({ profile }: AppShellProps) {
         </div>
       ) : null}
 
-      {/* Desktop >= 1024px: 320px left column + center stage + optional details panel */}
       <div className="hidden min-h-0 flex-1 lg:grid lg:grid-cols-[320px_1fr_280px]">
         <aside className="flex min-h-0 flex-col bg-[var(--color-surface)] p-4">
           <div className="flex items-center justify-between pb-4">
@@ -286,7 +406,6 @@ export function AppShell({ profile }: AppShellProps) {
         </aside>
       </div>
 
-      {/* Mobile < 1024px: one screen at a time */}
       <main className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:hidden">
         {!activeConversation || activeTab !== 'chats' ? (
           <header className="flex items-center justify-between bg-[var(--color-surface)] px-4 py-3">
@@ -330,6 +449,44 @@ export function AppShell({ profile }: AppShellProps) {
             );
           })}
         </nav>
+      ) : null}
+
+      <PreCallCheckModal
+        target={callState.preCallTarget}
+        starting={startingCall}
+        error={startCallError}
+        onClose={callState.closePreCall}
+        onConfirm={handleConfirmPreCall}
+      />
+
+      {callState.status === 'incoming' && callState.call ? (
+        <IncomingCallScreen
+          call={callState.call}
+          onAnswer={handleAnswerIncoming}
+          onDecline={handleDeclineIncoming}
+        />
+      ) : null}
+
+      {(callState.status === 'outgoing' ||
+        callState.status === 'connecting' ||
+        callState.status === 'active' ||
+        callState.status === 'reconnecting') &&
+      callState.call &&
+      callState.token &&
+      callState.livekitUrl ? (
+        <ActiveCallView
+          call={callState.call}
+          status={callState.status}
+          token={callState.token}
+          livekitUrl={callState.livekitUrl}
+          devices={callState.devices}
+          minimised={callState.minimised}
+          onMinimiseChange={callState.setMinimised}
+          onConnected={callState.markConnected}
+          onReconnecting={callState.markReconnecting}
+          onReconnected={callState.markReconnected}
+          onEnd={handleLeaveOrCancelCall}
+        />
       ) : null}
     </div>
   );
