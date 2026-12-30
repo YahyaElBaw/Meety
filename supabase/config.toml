@@ -1,0 +1,2 @@
+[functions.phase0-token]
+verify_jwt = false

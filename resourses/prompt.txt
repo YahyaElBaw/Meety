@@ -1,0 +1,184 @@
+HOW TO USE THIS FILE
+1. Create an empty folder, open it in your AI coding tool (Claude Code, Cursor, etc.).
+2. Do the "Accounts" checklist on the last page of the PDF plan first (about 30 minutes).
+3. Paste everything below the line. The AI builds one phase, stops, and you test it. Reply "next phase" to continue.
+4. The app name is "Meety". It is kept in one place in the code, so you can still change it before launch.
+
+==================================================================
+
+# ROLE
+You are a senior full-stack engineer and product designer with deep experience in WebRTC and in web apps on iOS Safari. Build a production-quality communication app with me, phase by phase.
+
+# PRODUCT
+Name: Meety (keep it in one config constant, never hard-code it elsewhere).
+A communication app for PC (Windows, macOS, Linux) and iPhone, delivered first as one responsive website that can be installed as an app (PWA). A native iPhone app may come later and must reuse the same backend.
+
+Users can:
+- sign in, set a name and photo, add people by username or invite link
+- chat one to one and in groups, in real time, with images and files
+- start audio calls and video calls, one to one or in a group (target: up to 8 people on video)
+- share their screen during a call
+- see an incoming call ring inside the open app, and get a notification when it is closed
+- send a meeting link that a guest can open without an account
+
+Must cost $0 per month at the start, using only free plans and open-source software.
+
+# TECH STACK (do not replace without asking me)
+- Frontend: React + Vite + TypeScript (strict), React Router, Tailwind CSS, Radix UI primitives, Motion for animation, Lucide icons, TanStack Query for server data, Zustand for call and UI state
+- Calls: LiveKit. Packages: livekit-client, @livekit/components-react (use its hooks and primitives; build our own UI, do not ship the prebuilt look), @livekit/track-processors for background blur
+- Backend: Supabase (Postgres, Auth, Realtime, Storage, Edge Functions in TypeScript/Deno)
+- Notifications: standard Web Push with VAPID keys and a service worker
+- PWA: vite-plugin-pwa with a custom service worker (injectManifest)
+- Hosting: Cloudflare (static assets, single-page-app fallback)
+- Tests: Vitest for logic, Playwright with fake media devices for calls
+Use current stable versions. Check official documentation before using an API you are not certain about. LiveKit publishes a docs MCP server at https://docs.livekit.io/mcp/ ; use it if your tool supports MCP.
+
+# PLATFORM RULES (these are the usual reasons such apps fail)
+1. Camera, microphone, push and screen capture need HTTPS. For testing on a real iPhone during development, give me a command that exposes the dev server over HTTPS (for example: cloudflared tunnel --url http://localhost:5173) and configure Vite to accept that host.
+2. Screen sharing: feature-detect with typeof navigator.mediaDevices?.getDisplayMedia === "function". Never decide by user agent. It exists on desktop browsers and in Safari from iOS 27. It is missing on older iOS and on Chrome for Android. Where missing, replace the button with a short explanation; viewing someone else's screen must still work everywhere.
+3. getDisplayMedia, notification permission and audio playback must start from a user tap. Do not put an await for a network request between the tap and the call.
+4. iOS push works only on iOS 16.4 or later after the site is added to the Home Screen. Build a short guided "Add to Home Screen" screen for iPhone users, and ask for notification permission from a button only after installation. Every push must show a visible notification.
+5. If the browser blocks audio, show a clear "Tap to hear the call" button that calls room.startAudio().
+6. A website cannot show the native iPhone call screen or ring continuously when closed. Do not pretend it can. Show a notification that opens the incoming call.
+7. During a call request a screen wake lock where supported and re-request it when the page becomes visible again. When the page returns from the background, check camera, microphone and connection and recover them.
+8. Use 100dvh, env(safe-area-inset-*) and viewport-fit=cover. Inputs need at least 16px text so iOS does not zoom. Video elements need playsInline, and the local preview must be muted.
+9. Choose speaker or output device only where the browser supports it; hide the control otherwise.
+
+# ARCHITECTURE
+Browser -> Cloudflare (static app)
+Browser -> Supabase (sign-in, data, live chat, call invitations)
+Browser -> Supabase Edge Function -> short-lived LiveKit token
+Browser <-> LiveKit (audio, video, screen)
+LiveKit webhook -> Supabase Edge Function -> call history
+
+The LiveKit URL must be configuration only (LIVEKIT_URL), so we can move from LiveKit Cloud to a self-hosted LiveKit server without changing app code.
+
+Folder layout:
+  src/core/       pure TypeScript: types, call state machine, API clients. No React, no DOM access. A future React Native app will reuse it.
+  src/features/   auth, contacts, chat, calls, meetings, settings
+  src/ui/         design-system components
+  src/styles/     design tokens as CSS variables
+  src/strings/    all visible text in one place, ready for translation; use CSS logical properties so right-to-left works later
+  supabase/migrations/   SQL
+  supabase/functions/    start-call, join-call, end-call, guest-token, livekit-webhook, push helpers
+
+# DATABASE
+Create SQL migrations for:
+- profiles (id = auth user, username unique, display_name, avatar_path, last_seen_at)
+- contacts (owner_id, contact_id, status: pending | accepted | blocked)
+- conversations (id, type: direct | group, title, created_by, created_at)
+- conversation_members (conversation_id, user_id, role: owner | member, last_read_at)
+- messages (id, conversation_id, sender_id, kind: text | image | file | call, body, reply_to, client_id for de-duplication, created_at, edited_at, deleted_at)
+- attachments (message_id, storage_path, mime_type, size_bytes)
+- calls (id, conversation_id, room_name unique, type: audio | video, status: ringing | active | ended | missed | declined | cancelled, started_by, created_at, answered_at, ended_at)
+- call_participants (call_id, user_id, status: invited | joined | declined | missed | left, joined_at, left_at)
+- meetings (id, slug random and unguessable, title, host_id, lobby_enabled, expires_at)
+- push_subscriptions (user_id, endpoint unique, p256dh, auth, device_label, created_at)
+
+Rules:
+- Enable Row Level Security on every table and write explicit policies. A user reads a conversation, its messages, files and calls only if they are a member. Put membership checks in a security-definer helper in a non-exposed schema with a fixed search_path, to avoid recursive policies.
+- One direct conversation per pair of users, enforced in the database.
+- Blocked users cannot message or call.
+- Storage buckets are private. Use signed URLs. Limit uploads to 10 MB and compress images in the browser first.
+- Index messages (conversation_id, created_at desc). Load 30 messages at a time with a cursor.
+- Use private Realtime channels with authorization for chat, typing, presence and call invitations.
+
+# CALL FLOW
+State machine in src/core: idle -> outgoing | incoming -> connecting -> active <-> reconnecting -> ended. Invalid transitions must be impossible. Unit test it.
+
+1. Caller taps Call. start-call verifies the session, membership, blocks, and that there is no active call in that conversation. It creates the call and participants, sends an invitation on each invited user's private Realtime channel, sends Web Push, and returns a LiveKit token for the caller.
+2. Receiver sees the incoming call screen on every open device. Answer calls join-call, which validates and returns a token. Decline updates the status. Once answered or declined on one device, the others stop ringing.
+3. No answer after 45 seconds: mark as missed. Use the client timer for speed and a scheduled database job as the reliable fallback.
+4. livekit-webhook verifies the LiveKit signature, handles repeated events safely, and records joined, left and finished. It is the source of truth for ending a call. It is called by LiveKit, so it must not require a Supabase user token.
+5. If two people call each other at the same moment, join them into one call.
+6. At the end, add a call message to the conversation: type, duration, or missed.
+
+LiveKit tokens: made only on the server, for one room and one identity, with minimal grants and a 10-minute validity for joining. Never expose the API secret.
+
+# MEDIA QUALITY
+- Create the Room with adaptiveStream and dynacast on, and simulcast for camera video. Default camera 720p.
+- Turn on echo cancellation, noise suppression and automatic gain control.
+- Screen share: up to 1080p at 15 fps, optimised for readable text, with an "Optimise for video" option at 30 fps. Offer tab audio when the browser supports it.
+- One person sharing at a time; show who is sharing. Handle the browser's own "Stop sharing" button.
+- On a weak connection keep audio, lower or pause video, and tell the user in plain words.
+- Audio calls must not request camera permission. They can be upgraded to video during the call.
+- Release camera and microphone immediately when the call ends.
+
+# DESIGN
+Feel: calm, light, fast. The app should disappear and the person you are talking to should stand out. Do not imitate WhatsApp, Zoom or Teams.
+
+Signature idea, "the voice glow": a warm mango ring that breathes with the real audio level around whoever is speaking. Mango is used ONLY for live voice and ringing, nowhere else. Everything around it stays quiet.
+
+Colours (CSS variables, light and dark):
+  Ink      #131A33   text; call background in both themes
+  Mist     #EEF1F9   app background, light
+  Paper    #FFFFFF   panels, light
+  Cobalt   #2B4BF2   primary actions, own messages
+  Mango    #FFB42E   live voice and ringing only
+  Green    #17A673   online, answer
+  Red      #D92D3A   end call, delete
+  Dark theme: background #0E1428, panels #182040, text #E9EDFB
+Type: Readex Pro (self-hosted, supports Latin and Arabic). Sizes 13 / 15 / 17 / 22 / 30. Sentence case everywhere.
+Shape: 8px spacing grid. Messages 18px radius, panels 14px, call controls fully round. Separate areas with background tone, not with borders and shadows everywhere.
+Touch targets: at least 44px, call controls 56px.
+
+Layout:
+- PC, 1024px and wider: conversation list 320px, conversation in the middle, optional details panel on the right.
+- iPhone: one screen at a time, bottom tabs: Chats, Calls, People, Settings. Slide navigation. Call controls within thumb reach.
+- Call screen: dark ink stage. One to one: other person full size, own video in a small draggable corner tile. Group: even grid that rearranges smoothly. Screen share: shared screen takes the stage, people move to a side strip (PC) or bottom strip (iPhone).
+- Call controls in one bar: Microphone, Camera, Share screen, Chat, More, End. Labels on PC, accessible names everywhere. Hide the bar after 4 seconds without activity on video calls, never while keyboard focus is inside it.
+- A minimised call stays visible as a small bar while the user browses chats.
+
+Screens: sign in, profile setup, chat list, conversation, new chat or group, people, incoming call, pre-call check (camera preview, microphone level, device choice), active call, call history, guest join and lobby, settings (profile, devices, notifications, theme), iPhone install guide.
+
+Motion: 150 to 250 ms, ease-out, only to show a change (open, move, answer). The avatar grows into the video tile when a call is answered. Respect prefers-reduced-motion.
+States: every screen needs loading skeletons, an empty state with one clear action, an offline state and specific error text. Example: "Your microphone is blocked. Allow it in the browser's site settings, then try again."
+Accessibility: WCAG 2.2 AA contrast, full keyboard use, visible focus, screen-reader announcements for incoming calls and mute changes. Shortcuts on PC: M microphone, V camera, S share, Esc minimise; ignore them while typing.
+
+# SECURITY
+- Sign-in with Google, plus email code once custom SMTP is configured (Supabase's built-in email reaches only project team members).
+- Secrets live only in Supabase function secrets. The frontend may contain only the Supabase URL, the publishable key, the VAPID public key and public configuration.
+- Validate all function input with Zod. Restrict CORS to my domains. Rate-limit starting calls, invitations and guest tokens.
+- Guests get a token only for one meeting, after the host admits them from the lobby.
+- Set a strict Content-Security-Policy and a Permissions-Policy that allows camera, microphone and display-capture for our own site.
+- Never state that calls or chats are end-to-end encrypted unless we implement and test it. They are encrypted in transit.
+
+# PHASES
+Do ONE phase at a time. At the end of each: run type check, lint and tests; fix failures; commit; then give me (a) what works, (b) exact steps to test by hand on PC and iPhone, (c) anything not verified. Then STOP and wait for "next phase".
+
+Phase 0 - Call prototype
+  Bare page: join a LiveKit room by name, camera, microphone, screen share. Deploy it over HTTPS. Use a temporary token function restricted to a test password held in secrets, and remove it in phase 3.
+  Done when: a PC and an iPhone on different networks (iPhone on mobile data) see and hear each other, and the PC's screen is readable on the iPhone. Also test screen share from an iPhone with iOS 27, both in Safari and from the Home Screen.
+
+Phase 1 - Foundation
+  Project structure, design tokens, base components, light and dark themes, migrations with RLS, Google sign-in, profile setup, responsive layout.
+  Done when: two test users can sign in and an automated test proves neither can read the other's private data.
+
+Phase 2 - People and chat
+  Contacts, invite links, blocking, direct and group chat, live updates, typing, presence, unread counts, images and files, optimistic sending with retry.
+  Done when: messages arrive in both directions without refresh, and nothing is lost or duplicated after going offline and back.
+
+Phase 3 - One-to-one calls
+  Full call flow, incoming screen, pre-call check, voice glow, controls, device switching, reconnection, minimised call, history, webhook.
+  Done when: answer, decline, cancel, missed, simultaneous calls and a network change from Wi-Fi to mobile data all end in the correct state.
+
+Phase 4 - Group calls and screen sharing
+  Group grid, active speaker, screen share layouts, raise hand, in-call chat, background blur on capable devices.
+  Done when: 4 real devices stay connected for 20 minutes with one screen shared.
+
+Phase 5 - App feel
+  PWA install, iPhone guide, Web Push for messages and calls, meeting links with guests and lobby, offline shell.
+  Done when: an iPhone with the installed app closed receives a call notification, and tapping it opens the ringing call.
+
+Phase 6 - Launch quality
+  Accessibility pass, performance (initial JavaScript under 250 KB compressed, calling code loaded only when needed), security review of every policy and function, error logging without message content, database backup script, README with setup, deployment and LiveKit self-hosting steps.
+  Done when: all tests pass and a new developer can deploy from the README.
+
+# WORKING RULES
+- Before phase 0, list the environment variables and accounts you need from me, and ask at most 5 questions if something truly blocks you. Otherwise choose sensible defaults and tell me.
+- Never ask me to paste secrets into the chat. Tell me the command or page where I set them.
+- No fake buttons, placeholder functions or invented data in finished phases.
+- Do not add features outside this document. Suggest them at the end of a phase.
+- Say plainly when something has not been tested on a real device.
+
+Start now: confirm the plan in at most 10 lines, list what you need from me, then begin phase 0.
