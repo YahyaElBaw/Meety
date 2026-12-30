@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Session } from '@supabase/supabase-js';
-import { getSignedAvatarUrl, getSupabaseClient } from './supabase';
+import { getSupabaseClient, invokeAuthedApi } from './supabase';
 
 export interface UserProfile {
   id: string;
@@ -9,6 +9,16 @@ export interface UserProfile {
   display_name: string;
   avatar_path: string | null;
   avatar_url: string | null;
+}
+
+interface ProfileApiResponse {
+  profile: {
+    id: string;
+    username: string | null;
+    displayName: string;
+    avatarPath: string | null;
+    avatarUrl: string | null;
+  };
 }
 
 export function useAuth() {
@@ -44,28 +54,24 @@ export function useAuth() {
   }, [client, queryClient]);
 
   const userId = session?.user?.id ?? null;
+  const accessToken = session?.access_token ?? null;
 
   const profileQuery = useQuery<UserProfile | null>({
     queryKey: ['profile', userId],
-    enabled: Boolean(client && userId),
+    enabled: Boolean(client && userId && accessToken),
     queryFn: async () => {
-      if (!client || !userId) return null;
-      const { data, error } = await client
-        .from('profiles')
-        .select('id, username, display_name, avatar_path')
-        .eq('id', userId)
-        .maybeSingle();
-
-      if (error) throw error;
-      if (!data) return null;
-
-      const avatarUrl = await getSignedAvatarUrl(client, data.avatar_path);
+      if (!accessToken) return null;
+      const res = await invokeAuthedApi<ProfileApiResponse>(
+        'profile-api',
+        { action: 'me' },
+        accessToken,
+      );
       return {
-        id: data.id,
-        username: data.username,
-        display_name: data.display_name,
-        avatar_path: data.avatar_path,
-        avatar_url: avatarUrl,
+        id: res.profile.id,
+        username: res.profile.username,
+        display_name: res.profile.displayName,
+        avatar_path: res.profile.avatarPath,
+        avatar_url: res.profile.avatarUrl,
       };
     },
   });

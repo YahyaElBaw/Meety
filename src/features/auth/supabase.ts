@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { callEdgeFunction } from '../../core/apiClient';
 import { getMissingConfigKeys, readPublicConfig } from '../../core/config';
 import { createSupabaseClient } from '../../core/supabaseClient';
 
@@ -14,7 +15,10 @@ export function getSupabaseClient(): SupabaseClient | null {
   if (cachedClient) return cachedClient;
   const config = getPublicConfig();
   const missing = getMissingConfigKeys(config);
-  if (missing.includes('VITE_SUPABASE_URL') || missing.includes('VITE_SUPABASE_PUBLISHABLE_KEY')) {
+  if (
+    missing.includes('VITE_SUPABASE_URL') ||
+    missing.includes('VITE_SUPABASE_PUBLISHABLE_KEY')
+  ) {
     return null;
   }
   cachedClient = createSupabaseClient(
@@ -24,14 +28,31 @@ export function getSupabaseClient(): SupabaseClient | null {
   return cachedClient;
 }
 
-export async function getSignedAvatarUrl(
-  client: SupabaseClient,
-  avatarPath: string | null | undefined,
-): Promise<string | null> {
-  if (!avatarPath) return null;
-  const { data, error } = await client.storage
-    .from('avatars')
-    .createSignedUrl(avatarPath, 3600);
-  if (error || !data?.signedUrl) return null;
-  return data.signedUrl;
+export async function invokeAuthedApi<TResponse>(
+  functionName: string,
+  body: Record<string, unknown>,
+  accessTokenOverride?: string,
+): Promise<TResponse> {
+  const client = getSupabaseClient();
+  const config = getPublicConfig();
+  if (!client) {
+    throw new Error('Supabase configuration is missing.');
+  }
+
+  let token = accessTokenOverride;
+  if (!token) {
+    const { data } = await client.auth.getSession();
+    token = data.session?.access_token;
+  }
+  if (!token) {
+    throw new Error('You are not signed in.');
+  }
+
+  return callEdgeFunction<TResponse>(
+    config.supabaseUrl,
+    config.supabasePublishableKey,
+    token,
+    functionName,
+    body,
+  );
 }

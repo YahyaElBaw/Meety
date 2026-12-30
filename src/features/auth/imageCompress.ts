@@ -1,10 +1,11 @@
-const MAX_AVATAR_DIMENSION = 512;
-
-export async function compressAvatarImage(file: File): Promise<Blob> {
+export async function compressImageFile(
+  file: File,
+  maxDimension = 1600,
+): Promise<Blob> {
   const imageBitmap = await createImageBitmap(file);
   const scale = Math.min(
     1,
-    MAX_AVATAR_DIMENSION / Math.max(imageBitmap.width, imageBitmap.height),
+    maxDimension / Math.max(imageBitmap.width, imageBitmap.height),
   );
   const width = Math.max(1, Math.round(imageBitmap.width * scale));
   const height = Math.max(1, Math.round(imageBitmap.height * scale));
@@ -31,4 +32,8 @@ export async function compressAvatarImage(file: File): Promise<Blob> {
       0.85,
     );
   });
+}
+
+export function compressAvatarImage(file: File): Promise<Blob> {
+  return compressImageFile(file, 512);
 }

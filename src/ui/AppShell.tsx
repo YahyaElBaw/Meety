@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   MessageSquare,
   Phone,
@@ -7,9 +8,18 @@ import {
   Users,
   Video,
 } from 'lucide-react';
-import { strings } from '../strings/en';
+import {
+  getConversationDisplay,
+  type ConversationSummary,
+} from '../core/chatTypes';
+import { invokeAuthedApi } from '../features/auth/supabase';
 import type { UserProfile } from '../features/auth/useAuth';
+import { ChatList } from '../features/chat/ChatList';
+import { ConversationView } from '../features/chat/ConversationView';
+import { useOnlineUsers } from '../features/chat/usePresence';
+import { PeopleView } from '../features/contacts/PeopleView';
 import { SettingsView } from '../features/settings/SettingsView';
+import { strings } from '../strings/en';
 import { Avatar } from './Avatar';
 import { BrandLogo } from './BrandLogo';
 import { Button } from './Button';
@@ -22,10 +32,16 @@ interface AppShellProps {
 }
 
 export function AppShell({ profile }: AppShellProps) {
+  const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState<NavTab>('chats');
+  const [selectedConversationId, setSelectedConversationId] = useState<
+    string | null
+  >(null);
   const [isOnline, setIsOnline] = useState(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true,
   );
+
+  const onlineUsers = useOnlineUsers(profile.id);
 
   useEffect(() => {
     const onOnline = () => setIsOnline(true);
@@ -38,6 +54,33 @@ export function AppShell({ profile }: AppShellProps) {
     };
   }, []);
 
+  const conversationsQuery = useQuery<{ conversations: ConversationSummary[] }>(
+    {
+      queryKey: ['conversations'],
+      queryFn: () =>
+        invokeAuthedApi<{ conversations: ConversationSummary[] }>('chat-api', {
+          action: 'listConversations',
+        }),
+    },
+  );
+
+  const createDirectMutation = useMutation({
+    mutationFn: (otherUserId: string) =>
+      invokeAuthedApi<{ conversationId: string }>('chat-api', {
+        action: 'createDirect',
+        otherUserId,
+      }),
+    onSuccess: (res) => {
+      void queryClient.invalidateQueries({ queryKey: ['conversations'] });
+      setSelectedConversationId(res.conversationId);
+      setActiveTab('chats');
+    },
+  });
+
+  const conversations = conversationsQuery.data?.conversations ?? [];
+  const activeConversation =
+    conversations.find((c) => c.id === selectedConversationId) ?? null;
+
   const navItems: Array<{
     id: NavTab;
     label: string;
@@ -49,9 +92,17 @@ export function AppShell({ profile }: AppShellProps) {
     { id: 'settings', label: strings.nav.settings, icon: Settings },
   ];
 
-  const renderMainContent = () => {
+  const renderDesktopCenter = () => {
     if (activeTab === 'settings') {
       return <SettingsView profile={profile} />;
+    }
+    if (activeTab === 'people') {
+      return (
+        <PeopleView
+          onlineUsers={onlineUsers}
+          onOpenDirectChat={(id) => createDirectMutation.mutate(id)}
+        />
+      );
     }
     if (activeTab === 'calls') {
       return (
@@ -67,27 +118,53 @@ export function AppShell({ profile }: AppShellProps) {
         />
       );
     }
-    if (activeTab === 'people') {
+    if (activeConversation) {
       return (
-        <EmptyState
-          icon={<Users className="h-6 w-6" aria-hidden="true" />}
-          title={strings.empty.peopleTitle}
-          description={strings.empty.peopleBody}
+        <ConversationView
+          conversation={activeConversation}
+          currentUserId={profile.id}
+          currentUserName={profile.display_name || profile.username || 'User'}
+          onlineUsers={onlineUsers}
         />
       );
     }
     return (
       <EmptyState
         icon={<MessageSquare className="h-6 w-6" aria-hidden="true" />}
-        title={strings.empty.chatsTitle}
-        description={strings.empty.chatsBody}
-        action={
-          <Button type="button" onClick={() => setActiveTab('people')}>
-            {strings.empty.chatsAction}
-          </Button>
-        }
+        title={strings.chat.selectConversationTitle}
+        description={strings.chat.selectConversationBody}
       />
     );
+  };
+
+  const renderMobileContent = () => {
+    if (activeTab === 'chats') {
+      if (activeConversation) {
+        return (
+          <ConversationView
+            conversation={activeConversation}
+            currentUserId={profile.id}
+            currentUserName={profile.display_name || profile.username || 'User'}
+            onlineUsers={onlineUsers}
+            onBack={() => setSelectedConversationId(null)}
+          />
+        );
+      }
+      return (
+        <div className="h-full p-4">
+          <ChatList
+            currentUserId={profile.id}
+            selectedId={selectedConversationId}
+            onlineUsers={onlineUsers}
+            conversations={conversations}
+            loading={conversationsQuery.isLoading}
+            onSelect={(id) => setSelectedConversationId(id)}
+            onGoToPeople={() => setActiveTab('people')}
+          />
+        </div>
+      );
+    }
+    return renderDesktopCenter();
   };
 
   return (
@@ -109,9 +186,8 @@ export function AppShell({ profile }: AppShellProps) {
       ) : null}
 
       {/* Desktop >= 1024px: 320px left column + center stage + optional details panel */}
-      <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[320px_1fr_280px]">
-        {/* Left sidebar (320px on PC, hidden on mobile except when browsing list) */}
-        <aside className="hidden flex-col bg-[var(--color-surface)] p-4 lg:flex">
+      <div className="hidden min-h-0 flex-1 lg:grid lg:grid-cols-[320px_1fr_280px]">
+        <aside className="flex min-h-0 flex-col bg-[var(--color-surface)] p-4">
           <div className="flex items-center justify-between pb-4">
             <BrandLogo variant="wordmark" />
             <Avatar
@@ -122,7 +198,7 @@ export function AppShell({ profile }: AppShellProps) {
             />
           </div>
 
-          <nav aria-label="Primary" className="flex flex-col gap-1">
+          <nav aria-label="Primary" className="mb-4 grid grid-cols-4 gap-1">
             {navItems.map((item) => {
               const Icon = item.icon;
               const active = activeTab === item.id;
@@ -131,33 +207,89 @@ export function AppShell({ profile }: AppShellProps) {
                   key={item.id}
                   type="button"
                   onClick={() => setActiveTab(item.id)}
-                  className={`flex min-h-[44px] items-center gap-3 rounded-[14px] px-3 py-2 text-[15px] font-medium transition-colors ${
+                  aria-label={item.label}
+                  title={item.label}
+                  className={`flex min-h-[44px] items-center justify-center rounded-[14px] transition-colors ${
                     active
                       ? 'bg-[var(--color-cobalt)] text-white'
-                      : 'text-[var(--color-text)] hover:bg-[var(--color-surface-subtle)]'
+                      : 'text-[var(--color-text-muted)] hover:bg-[var(--color-surface-subtle)]'
                   }`}
                 >
                   <Icon className="h-5 w-5" aria-hidden="true" />
-                  <span>{item.label}</span>
                 </button>
               );
             })}
           </nav>
 
-          <div className="mt-auto pt-4">
-            <Link
-              to="/call-test"
-              className="flex min-h-[44px] items-center gap-2 rounded-[14px] bg-[var(--color-surface-subtle)] px-3 py-2 text-[13px] font-medium text-[var(--color-text)] hover:opacity-90"
-            >
-              <Video className="h-4 w-4 text-[var(--color-cobalt)]" aria-hidden="true" />
-              <span>{strings.auth.callTestLink}</span>
-            </Link>
+          <div className="min-h-0 flex-1">
+            <ChatList
+              currentUserId={profile.id}
+              selectedId={selectedConversationId}
+              onlineUsers={onlineUsers}
+              conversations={conversations}
+              loading={conversationsQuery.isLoading}
+              onSelect={(id) => {
+                setSelectedConversationId(id);
+                setActiveTab('chats');
+              }}
+              onGoToPeople={() => setActiveTab('people')}
+            />
           </div>
         </aside>
 
-        {/* Center main panel */}
         <main className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-          <header className="flex items-center justify-between bg-[var(--color-surface)] px-4 py-3 lg:hidden">
+          {renderDesktopCenter()}
+        </main>
+
+        <aside className="flex flex-col bg-[var(--color-surface)] p-5">
+          {activeConversation && activeTab === 'chats' ? (
+            <div className="flex flex-col gap-3">
+              <h2 className="text-[15px] font-semibold">
+                {getConversationDisplay(activeConversation, profile.id).title}
+              </h2>
+              <p className="text-[13px] font-medium text-[var(--color-text-muted)]">
+                {strings.chat.membersTitle}
+              </p>
+              <div className="flex flex-col gap-2">
+                {activeConversation.members.map((m) => (
+                  <div key={m.id} className="flex items-center gap-2.5">
+                    <Avatar
+                      src={m.avatarUrl}
+                      name={m.displayName || m.username || '?'}
+                      size="sm"
+                      online={onlineUsers.has(m.id)}
+                    />
+                    <div className="min-w-0">
+                      <p className="truncate text-[14px] font-medium">
+                        {m.displayName}
+                      </p>
+                      {m.username ? (
+                        <p className="truncate text-[12px] text-[var(--color-text-muted)]">
+                          @{m.username}
+                        </p>
+                      ) : null}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div className="my-auto">
+              <h2 className="text-[15px] font-semibold">
+                {strings.empty.detailsTitle}
+              </h2>
+              <p className="mt-1 text-[13px] text-[var(--color-text-muted)]">
+                {strings.empty.detailsBody}
+              </p>
+            </div>
+          )}
+        </aside>
+      </div>
+
+      {/* Mobile < 1024px: one screen at a time */}
+      <main className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:hidden">
+        {!activeConversation || activeTab !== 'chats' ? (
+          <header className="flex items-center justify-between bg-[var(--color-surface)] px-4 py-3">
             <BrandLogo variant="wordmark" />
             <Avatar
               src={profile.avatar_url}
@@ -166,51 +298,39 @@ export function AppShell({ profile }: AppShellProps) {
               online
             />
           </header>
+        ) : null}
+        <div className="min-h-0 flex-1">{renderMobileContent()}</div>
+      </main>
 
-          <div className="flex min-h-0 flex-1 items-center justify-center">
-            {renderMainContent()}
-          </div>
-        </main>
-
-        {/* Optional right details panel on PC */}
-        <aside className="hidden flex-col justify-center bg-[var(--color-surface)] p-5 lg:flex">
-          <h2 className="text-[15px] font-semibold text-[var(--color-text)]">
-            {strings.empty.detailsTitle}
-          </h2>
-          <p className="mt-1 text-[13px] text-[var(--color-text-muted)]">
-            {strings.empty.detailsBody}
-          </p>
-        </aside>
-      </div>
-
-      {/* Mobile bottom tabs (< 1024px) */}
-      <nav
-        aria-label="Bottom navigation"
-        className="grid grid-cols-4 bg-[var(--color-surface)] px-2 pt-1 lg:hidden"
-        style={{
-          paddingBottom: 'max(8px, env(safe-area-inset-bottom))',
-        }}
-      >
-        {navItems.map((item) => {
-          const Icon = item.icon;
-          const active = activeTab === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setActiveTab(item.id)}
-              className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 rounded-[14px] py-1.5 text-[13px] font-medium ${
-                active
-                  ? 'text-[var(--color-cobalt)]'
-                  : 'text-[var(--color-text-muted)]'
-              }`}
-            >
-              <Icon className="h-5 w-5" aria-hidden="true" />
-              <span>{item.label}</span>
-            </button>
-          );
-        })}
-      </nav>
+      {!activeConversation || activeTab !== 'chats' ? (
+        <nav
+          aria-label="Bottom navigation"
+          className="grid grid-cols-4 bg-[var(--color-surface)] px-2 pt-1 lg:hidden"
+          style={{
+            paddingBottom: 'max(8px, env(safe-area-inset-bottom))',
+          }}
+        >
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveTab(item.id)}
+                className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 rounded-[14px] py-1.5 text-[13px] font-medium ${
+                  active
+                    ? 'text-[var(--color-cobalt)]'
+                    : 'text-[var(--color-text-muted)]'
+                }`}
+              >
+                <Icon className="h-5 w-5" aria-hidden="true" />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+      ) : null}
     </div>
   );
 }

@@ -4,13 +4,14 @@ import { ProfileSetupPage } from './features/auth/ProfileSetupPage';
 import { SignInPage } from './features/auth/SignInPage';
 import { useAuth } from './features/auth/useAuth';
 import { Phase0CallView } from './features/calls/Phase0CallView';
+import { InviteAcceptPage } from './features/contacts/InviteAcceptPage';
 import { AppShell } from './ui/AppShell';
 import { Card } from './ui/Card';
 import { Skeleton } from './ui/Skeleton';
 
 const queryClient = new QueryClient();
 
-function AuthenticatedApp() {
+function AuthenticatedApp({ children }: { children?: React.ReactNode }) {
   const {
     session,
     sessionReady,
@@ -45,7 +46,7 @@ function AuthenticatedApp() {
     );
   }
 
-  return <AppShell profile={profile} />;
+  return children ? <>{children}</> : <AppShell profile={profile} />;
 }
 
 export function App() {
@@ -54,6 +55,14 @@ export function App() {
       <BrowserRouter>
         <Routes>
           <Route path="/call-test" element={<Phase0CallView />} />
+          <Route
+            path="/invite/:code"
+            element={
+              <AuthenticatedApp>
+                <InviteAcceptPage />
+              </AuthenticatedApp>
+            }
+          />
           <Route path="/" element={<AuthenticatedApp />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

@@ -1,4 +1,5 @@
 import { useState, type ChangeEvent, type FormEvent } from 'react';
+import { ApiError } from '../../core/apiClient';
 import {
   normalizeUsername,
   validateDisplayName,
@@ -11,7 +12,7 @@ import { Button } from '../../ui/Button';
 import { Card } from '../../ui/Card';
 import { Input } from '../../ui/Input';
 import { compressAvatarImage } from './imageCompress';
-import { getSupabaseClient } from './supabase';
+import { getSupabaseClient, invokeAuthedApi } from './supabase';
 import type { UserProfile } from './useAuth';
 
 interface ProfileSetupPageProps {
@@ -74,26 +75,20 @@ export function ProfileSetupPage({
         avatarPath = targetPath;
       }
 
-      const { error: updateError } = await client.from('profiles').upsert({
-        id: userId,
+      await invokeAuthedApi('profile-api', {
+        action: 'upsert',
         username: normalizeUsername(username),
-        display_name: displayName.trim(),
-        avatar_path: avatarPath,
-        updated_at: new Date().toISOString(),
+        displayName: displayName.trim(),
+        avatarPath,
       });
 
-      if (updateError) {
-        if (updateError.code === '23505') {
-          setUsernameError(strings.profile.usernameTaken);
-        } else {
-          setSubmitError(strings.profile.saveError);
-        }
-        return;
-      }
-
       await onComplete();
-    } catch {
-      setSubmitError(strings.profile.saveError);
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'USERNAME_TAKEN') {
+        setUsernameError(strings.profile.usernameTaken);
+      } else {
+        setSubmitError(strings.profile.saveError);
+      }
     } finally {
       setSaving(false);
     }
