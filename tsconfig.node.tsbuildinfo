@@ -1,1 +1,1 @@
-{"root":["./vite.config.ts","./vitest.config.ts"],"version":"5.9.3"}
+{"root":["./vite.config.ts","./vitest.config.ts","./src/core/config.test.ts","./src/core/mediaconfig.test.ts","./src/core/phase0tokenclient.test.ts","./src/core/profilevalidation.test.ts","./src/core/rlsschema.test.ts","./src/features/settings/themestore.test.ts"],"version":"5.9.3"}

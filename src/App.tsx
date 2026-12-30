@@ -1,7 +1,65 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { ProfileSetupPage } from './features/auth/ProfileSetupPage';
+import { SignInPage } from './features/auth/SignInPage';
+import { useAuth } from './features/auth/useAuth';
 import { Phase0CallView } from './features/calls/Phase0CallView';
+import { AppShell } from './ui/AppShell';
+import { Card } from './ui/Card';
+import { Skeleton } from './ui/Skeleton';
+
+const queryClient = new QueryClient();
+
+function AuthenticatedApp() {
+  const {
+    session,
+    sessionReady,
+    profile,
+    profileLoading,
+    refetchProfile,
+  } = useAuth();
+
+  if (!sessionReady || (session && profileLoading)) {
+    return (
+      <div className="flex min-h-[100dvh] items-center justify-center p-4">
+        <Card className="w-full max-w-md space-y-3 p-6">
+          <Skeleton className="h-8 w-32" />
+          <Skeleton className="h-5 w-full" />
+          <Skeleton className="h-11 w-full" />
+        </Card>
+      </div>
+    );
+  }
+
+  if (!session) {
+    return <SignInPage />;
+  }
+
+  if (!profile || !profile.username) {
+    return (
+      <ProfileSetupPage
+        userId={session.user.id}
+        initialProfile={profile}
+        onComplete={refetchProfile}
+      />
+    );
+  }
+
+  return <AppShell profile={profile} />;
+}
 
 export function App() {
-  return <Phase0CallView />;
+  return (
+    <QueryClientProvider client={queryClient}>
+      <BrowserRouter>
+        <Routes>
+          <Route path="/call-test" element={<Phase0CallView />} />
+          <Route path="/" element={<AuthenticatedApp />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </BrowserRouter>
+    </QueryClientProvider>
+  );
 }
 
 export default App;
