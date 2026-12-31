@@ -3,9 +3,19 @@ import { broadcastToUser, issueLivekitToken } from '../_shared/callHelpers.ts';
 import { corsHeaders, isOriginAllowed, jsonResponse } from '../_shared/cors.ts';
 import { getMongoDb } from '../_shared/mongo.ts';
 import { checkRateLimit } from '../_shared/rateLimit.ts';
-import type { MeetingDoc, MeetingGuestDoc } from '../meetings-api/index.ts';
+import {
+  DEFAULT_MAX_PARTICIPANTS,
+  type MeetingDoc,
+  type MeetingGuestDoc,
+} from '../meetings-api/index.ts';
+
+const INVALID_OR_EXPIRED_MSG = 'This meeting code is invalid or has expired.';
 
 const Schema = z.discriminatedUnion('action', [
+  z.object({
+    action: z.literal('preview'),
+    slug: z.string().trim().min(6).max(64),
+  }),
   z.object({
     action: z.literal('enter'),
     slug: z.string().trim().min(6).max(64),
@@ -34,7 +44,7 @@ Deno.serve(async (req: Request) => {
     const body = await req.json();
     const parsed = Schema.safeParse(body);
     if (!parsed.success) {
-      return jsonResponse({ error: 'Invalid request' }, 400, origin);
+      return jsonResponse({ error: INVALID_OR_EXPIRED_MSG }, 400, origin);
     }
 
     const db = await getMongoDb();
@@ -45,7 +55,7 @@ Deno.serve(async (req: Request) => {
     const allowed = await checkRateLimit(
       db,
       `guest-token:${clientIp}:${parsed.data.slug}`,
-      20,
+      25,
       60_000,
     );
     if (!allowed) {
@@ -61,20 +71,59 @@ Deno.serve(async (req: Request) => {
     const now = new Date().toISOString();
 
     const meeting = await meetings.findOne({
-      slug: parsed.data.slug,
+      $or: [{ code: parsed.data.slug }, { slug: parsed.data.slug }],
       expiresAt: { $gt: now },
+      status: { $nin: ['ended', 'cancelled'] },
     });
     if (!meeting) {
+      return jsonResponse({ error: INVALID_OR_EXPIRED_MSG }, 404, origin);
+    }
+
+    if (parsed.data.action === 'preview') {
+      const admittedCount = await guests.countDocuments({
+        meetingId: meeting._id,
+        status: 'admitted',
+      });
       return jsonResponse(
-        { error: 'This meeting link has expired or does not exist.' },
-        404,
+        {
+          title: meeting.title,
+          lobbyEnabled: meeting.lobbyEnabled,
+          locked: Boolean(meeting.locked),
+          presentCount: admittedCount + 1,
+        },
+        200,
+        origin,
+      );
+    }
+
+    const maxParticipants = meeting.maxParticipants ?? DEFAULT_MAX_PARTICIPANTS;
+    const activeGuests = await guests.countDocuments({
+      meetingId: meeting._id,
+      status: 'admitted',
+    });
+    if (activeGuests + 1 >= maxParticipants) {
+      return jsonResponse(
+        { error: 'This meeting has reached its participant limit.' },
+        403,
         origin,
       );
     }
 
     if (parsed.data.action === 'enter') {
+      if (meeting.locked) {
+        return jsonResponse({ error: 'This meeting is locked.' }, 403, origin);
+      }
+
       const guestId = crypto.randomUUID();
       if (!meeting.lobbyEnabled) {
+        await guests.insertOne({
+          _id: guestId,
+          meetingId: meeting._id,
+          slug: meeting.code ?? meeting.slug,
+          guestName: parsed.data.guestName,
+          status: 'admitted',
+          createdAt: now,
+        });
         const lk = await issueLivekitToken(
           meeting.roomName,
           `guest-${guestId}`,
@@ -97,7 +146,7 @@ Deno.serve(async (req: Request) => {
       await guests.insertOne({
         _id: guestId,
         meetingId: meeting._id,
-        slug: meeting.slug,
+        slug: meeting.code ?? meeting.slug,
         guestName: parsed.data.guestName,
         status: 'waiting',
         createdAt: now,
@@ -128,9 +177,9 @@ Deno.serve(async (req: Request) => {
     if (!guest) {
       return jsonResponse({ error: 'Guest session not found.' }, 404, origin);
     }
-    if (guest.status === 'rejected') {
+    if (guest.status === 'rejected' || guest.status === 'removed') {
       return jsonResponse(
-        { status: 'rejected', error: 'The host declined your request to join.' },
+        { status: 'rejected', error: 'You cannot join this meeting.' },
         403,
         origin,
       );

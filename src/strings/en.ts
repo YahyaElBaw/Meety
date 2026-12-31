@@ -37,6 +37,7 @@ export const strings = {
     saveError: 'Could not save your profile. Please try again.',
   },
   nav: {
+    meet: 'Meet',
     chats: 'Chats',
     calls: 'Calls',
     people: 'People',
@@ -185,7 +186,18 @@ export const strings = {
     iphoneStep3: '3. Open Meety from your Home Screen, then enable notifications here.',
   },
   meetings: {
-    title: 'Meeting links',
+    title: 'Meet',
+    newMeeting: 'New meeting',
+    startNow: 'Start now',
+    scheduleOption: 'Schedule',
+    enterCodePlaceholder: 'Enter a code or link (e.g. abc-defg-hij)',
+    joinButton: 'Join',
+    invalidCodeError: 'Enter a valid meeting code or /m/ link.',
+    todayTitle: 'Today',
+    upcomingTitle: 'Upcoming',
+    recentTitle: 'Recent',
+    meetAgain: 'Meet again',
+    emptyState: 'No meetings yet. Start one now or plan one for later.',
     createPlaceholder: 'Weekly sync',
     createButton: 'Create link',
     copyLink: 'Copy link',
@@ -194,12 +206,18 @@ export const strings = {
     lobbyTitle: 'Waiting in lobby',
     admit: 'Admit',
     reject: 'Decline',
-    guestTitle: 'Join meeting',
+    guestTitle: 'Ready to join?',
     guestNameLabel: 'Your name',
     guestNamePlaceholder: 'Sam',
-    guestJoinButton: 'Ask to join',
+    guestJoinButton: 'Join meeting',
     waitingInLobby: 'Waiting for the host to let you in…',
     rejectedMessage: 'The host declined your request to join.',
+    peopleInRoom: (n: number) =>
+      n === 1 ? '1 person in the meeting' : `${n} people in the meeting`,
+    permissionBlockedHelp:
+      'Camera or microphone is blocked. Click the lock/site-settings icon in your browser address bar to allow access, then reload.',
+    safariPermissionHelp:
+      'Camera or microphone is blocked. Open iPhone Settings → Safari (or Site Settings in the aA menu) and allow Camera & Microphone.',
   },
   empty: {
     detailsTitle: 'Conversation details',

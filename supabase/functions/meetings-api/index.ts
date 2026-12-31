@@ -4,24 +4,50 @@ import { broadcastToUser, issueLivekitToken } from '../_shared/callHelpers.ts';
 import { corsHeaders, isOriginAllowed, jsonResponse } from '../_shared/cors.ts';
 import { getMongoDb } from '../_shared/mongo.ts';
 
+export const DEFAULT_MAX_PARTICIPANTS = 12;
+
 export interface MeetingDoc {
   _id: string;
+  code: string;
   slug: string;
   title: string;
+  description?: string | null;
   roomName: string;
   hostId: string;
+  startsAt?: string | null;
+  endsAt?: string | null;
+  timeZone?: string | null;
+  status: 'scheduled' | 'live' | 'ended' | 'cancelled';
   lobbyEnabled: boolean;
+  locked?: boolean;
+  sharePolicy?: 'everyone' | 'host';
+  maxParticipants?: number;
   expiresAt: string;
   createdAt: string;
+  endedAt?: string | null;
 }
 
 export interface MeetingGuestDoc {
   _id: string;
   meetingId: string;
   slug: string;
+  userId?: string | null;
   guestName: string;
-  status: 'waiting' | 'admitted' | 'rejected';
+  role?: 'host' | 'cohost' | 'participant';
+  status: 'waiting' | 'admitted' | 'rejected' | 'removed' | 'left';
   createdAt: string;
+}
+
+const CODE_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
+
+function generateMeetingCode(): string {
+  const bytes = new Uint8Array(10);
+  crypto.getRandomValues(bytes);
+  let chars = '';
+  for (let i = 0; i < 10; i += 1) {
+    chars += CODE_ALPHABET[bytes[i] % CODE_ALPHABET.length];
+  }
+  return `${chars.slice(0, 3)}-${chars.slice(3, 7)}-${chars.slice(7, 10)}`;
 }
 
 const Schema = z.discriminatedUnion('action', [
@@ -29,11 +55,19 @@ const Schema = z.discriminatedUnion('action', [
     action: z.literal('create'),
     title: z.string().trim().min(1).max(80),
     lobbyEnabled: z.boolean().default(true),
+    startsAt: z.string().optional(),
+    endsAt: z.string().optional(),
+    timeZone: z.string().max(64).optional(),
+    instant: z.boolean().optional(),
   }),
   z.object({ action: z.literal('list') }),
   z.object({
     action: z.literal('joinAsHost'),
     meetingId: z.string().uuid(),
+  }),
+  z.object({
+    action: z.literal('joinByCode'),
+    code: z.string().trim().min(6).max(64),
   }),
   z.object({
     action: z.literal('admitGuest'),
@@ -68,38 +102,93 @@ Deno.serve(async (req: Request) => {
     const now = new Date().toISOString();
 
     if (parsed.data.action === 'create') {
-      const bytes = new Uint8Array(12);
-      crypto.getRandomValues(bytes);
-      const slug = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+      const code = generateMeetingCode();
       const id = crypto.randomUUID();
+      const isInstant = parsed.data.instant ?? !parsed.data.startsAt;
       const doc: MeetingDoc = {
         _id: id,
-        slug,
+        code,
+        slug: code,
         title: parsed.data.title,
         roomName: `meet-${id}`,
         hostId: user.userId,
+        startsAt: parsed.data.startsAt ?? now,
+        endsAt: parsed.data.endsAt ?? null,
+        timeZone: parsed.data.timeZone ?? 'UTC',
+        status: isInstant ? 'live' : 'scheduled',
         lobbyEnabled: parsed.data.lobbyEnabled,
-        expiresAt: new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString(),
+        locked: false,
+        sharePolicy: 'everyone',
+        maxParticipants: DEFAULT_MAX_PARTICIPANTS,
+        expiresAt: new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString(),
         createdAt: now,
       };
       await meetings.insertOne(doc);
+
+      if (isInstant) {
+        const profile = await db
+          .collection<{ _id: string; displayName: string }>('profiles')
+          .findOne({ _id: user.userId });
+        const hostName = profile?.displayName || user.fullName || 'Host';
+        const lk = await issueLivekitToken(doc.roomName, user.userId, hostName);
+        return jsonResponse(
+          { meeting: doc, token: lk.token, url: lk.url },
+          200,
+          origin,
+        );
+      }
+
       return jsonResponse({ meeting: doc }, 200, origin);
     }
 
     if (parsed.data.action === 'list') {
-      const list = await meetings
-        .find({ hostId: user.userId, expiresAt: { $gt: now } })
+      const all = await meetings
+        .find({ hostId: user.userId })
         .sort({ createdAt: -1 })
-        .limit(20)
+        .limit(40)
         .toArray();
-      const meetingIds = list.map((m) => m._id);
+
+      const startOfToday = new Date();
+      startOfToday.setHours(0, 0, 0, 0);
+      const endOfToday = new Date(startOfToday);
+      endOfToday.setDate(endOfToday.getDate() + 1);
+
+      const today: MeetingDoc[] = [];
+      const upcoming: MeetingDoc[] = [];
+      const recent: MeetingDoc[] = [];
+
+      for (const m of all) {
+        if (m.status === 'ended' || m.status === 'cancelled') {
+          recent.push(m);
+        } else {
+          const start = new Date(m.startsAt ?? m.createdAt);
+          if (start >= endOfToday) {
+            upcoming.push(m);
+          } else {
+            today.push(m);
+          }
+        }
+      }
+
+      const activeIds = [...today, ...upcoming].map((m) => m._id);
       const waiting =
-        meetingIds.length > 0
+        activeIds.length > 0
           ? await guests
-              .find({ meetingId: { $in: meetingIds }, status: 'waiting' })
+              .find({ meetingId: { $in: activeIds }, status: 'waiting' })
               .toArray()
           : [];
-      return jsonResponse({ meetings: list, waitingGuests: waiting }, 200, origin);
+
+      return jsonResponse(
+        {
+          meetings: [...today, ...upcoming],
+          today,
+          upcoming,
+          recent,
+          waitingGuests: waiting,
+        },
+        200,
+        origin,
+      );
     }
 
     if (parsed.data.action === 'joinAsHost') {
@@ -109,6 +198,12 @@ Deno.serve(async (req: Request) => {
       });
       if (!meeting) {
         return jsonResponse({ error: 'Meeting not found.' }, 404, origin);
+      }
+      if (meeting.status === 'scheduled') {
+        await meetings.updateOne(
+          { _id: meeting._id },
+          { $set: { status: 'live' } },
+        );
       }
       const profile = await db
         .collection<{ _id: string; displayName: string }>('profiles')
@@ -121,6 +216,106 @@ Deno.serve(async (req: Request) => {
           token: lk.token,
           url: lk.url,
         },
+        200,
+        origin,
+      );
+    }
+
+    if (parsed.data.action === 'joinByCode') {
+      const meeting = await meetings.findOne({
+        $or: [{ code: parsed.data.code }, { slug: parsed.data.code }],
+        expiresAt: { $gt: now },
+        status: { $ne: 'cancelled' },
+      });
+      if (!meeting) {
+        return jsonResponse(
+          { error: 'This meeting code is invalid or has expired.' },
+          404,
+          origin,
+        );
+      }
+
+      const removed = await guests.findOne({
+        meetingId: meeting._id,
+        userId: user.userId,
+        status: 'removed',
+      });
+      if (removed) {
+        return jsonResponse(
+          { error: 'You were removed from this meeting.' },
+          403,
+          origin,
+        );
+      }
+
+      const profile = await db
+        .collection<{ _id: string; displayName: string }>('profiles')
+        .findOne({ _id: user.userId });
+      const displayName = profile?.displayName || user.fullName || 'Participant';
+
+      if (meeting.hostId === user.userId || !meeting.lobbyEnabled) {
+        if (meeting.locked && meeting.hostId !== user.userId) {
+          return jsonResponse({ error: 'This meeting is locked.' }, 403, origin);
+        }
+        const lk = await issueLivekitToken(
+          meeting.roomName,
+          user.userId,
+          displayName,
+        );
+        return jsonResponse(
+          {
+            status: 'admitted',
+            meeting,
+            token: lk.token,
+            url: lk.url,
+          },
+          200,
+          origin,
+        );
+      }
+
+      // Check if already admitted
+      const existingGuest = await guests.findOne({
+        meetingId: meeting._id,
+        userId: user.userId,
+      });
+      if (existingGuest?.status === 'admitted') {
+        const lk = await issueLivekitToken(
+          meeting.roomName,
+          user.userId,
+          displayName,
+        );
+        return jsonResponse(
+          { status: 'admitted', meeting, token: lk.token, url: lk.url },
+          200,
+          origin,
+        );
+      }
+
+      const guestId = existingGuest?._id ?? crypto.randomUUID();
+      await guests.updateOne(
+        { _id: guestId },
+        {
+          $set: {
+            meetingId: meeting._id,
+            slug: meeting.code,
+            userId: user.userId,
+            guestName: displayName,
+            status: 'waiting',
+          },
+          $setOnInsert: { createdAt: now },
+        },
+        { upsert: true },
+      );
+
+      await broadcastToUser(meeting.hostId, 'guest_waiting', {
+        meetingId: meeting._id,
+        guestId,
+        guestName: displayName,
+      });
+
+      return jsonResponse(
+        { status: 'waiting', guestId, meeting },
         200,
         origin,
       );

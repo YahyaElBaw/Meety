@@ -1,6 +1,6 @@
 import { Suspense, lazy, useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { MessageSquare, Phone, Settings, Users } from 'lucide-react';
+import { MessageSquare, Settings, Users, Video } from 'lucide-react';
 import type { CallType } from '../core/callStateMachine';
 import {
   getConversationDisplay,
@@ -36,19 +36,14 @@ const IncomingCallScreen = lazy(() =>
     default: m.IncomingCallScreen,
   })),
 );
-const CallsHistoryView = lazy(() =>
-  import('../features/calls/CallsHistoryView').then((m) => ({
-    default: m.CallsHistoryView,
+const MeetHomeView = lazy(() =>
+  import('../features/meetings/MeetHomeView').then((m) => ({
+    default: m.MeetHomeView,
   })),
 );
 const PeopleView = lazy(() =>
   import('../features/contacts/PeopleView').then((m) => ({
     default: m.PeopleView,
-  })),
-);
-const MeetingsPanel = lazy(() =>
-  import('../features/meetings/MeetingsPanel').then((m) => ({
-    default: m.MeetingsPanel,
   })),
 );
 const SettingsView = lazy(() =>
@@ -57,7 +52,7 @@ const SettingsView = lazy(() =>
   })),
 );
 
-type NavTab = 'chats' | 'calls' | 'people' | 'settings';
+type NavTab = 'meet' | 'chats' | 'people' | 'settings';
 
 interface AppShellProps {
   profile: UserProfile;
@@ -65,7 +60,7 @@ interface AppShellProps {
 
 export function AppShell({ profile }: AppShellProps) {
   const queryClient = useQueryClient();
-  const [activeTab, setActiveTab] = useState<NavTab>('chats');
+  const [activeTab, setActiveTab] = useState<NavTab>('meet');
   const [selectedConversationId, setSelectedConversationId] = useState<
     string | null
   >(null);
@@ -232,8 +227,8 @@ export function AppShell({ profile }: AppShellProps) {
     label: string;
     icon: typeof MessageSquare;
   }> = [
+    { id: 'meet', label: strings.nav.meet, icon: Video },
     { id: 'chats', label: strings.nav.chats, icon: MessageSquare },
-    { id: 'calls', label: strings.nav.calls, icon: Phone },
     { id: 'people', label: strings.nav.people, icon: Users },
     { id: 'settings', label: strings.nav.settings, icon: Settings },
   ];
@@ -250,43 +245,39 @@ export function AppShell({ profile }: AppShellProps) {
         />
       );
     }
-    if (activeTab === 'calls') {
+    if (activeTab === 'meet') {
       return (
-        <div className="flex w-full flex-col">
-          <MeetingsPanel
-            onJoinAsHost={(res) => {
-              const livekitUrl = res.url || publicConfig.livekitUrl;
-              callState.startOutgoing(
-                {
-                  callId: res.meetingId,
-                  conversationId: '',
-                  roomName: res.roomName,
-                  callType: 'video',
-                  peerId: 'meeting',
-                  peerName: res.title,
-                  peerAvatarUrl: null,
-                },
-                res.token,
-                livekitUrl,
-                {},
-              );
-              callState.acceptIncoming(res.token, livekitUrl);
-            }}
-          />
-          <CallsHistoryView
-            currentUserId={profile.id}
-            onCallBack={(item) => {
-              setStartCallError(null);
-              callState.openPreCall({
-                conversationId: item.conversationId,
-                peerId: item.peer.id,
-                peerName: item.peer.displayName,
-                peerAvatarUrl: item.peer.avatarUrl,
-                callType: item.type,
-              });
-            }}
-          />
-        </div>
+        <MeetHomeView
+          currentUserId={profile.id}
+          onJoinMeetingAsHost={(res) => {
+            const livekitUrl = res.url || publicConfig.livekitUrl;
+            callState.startOutgoing(
+              {
+                callId: res.meetingId,
+                conversationId: '',
+                roomName: res.roomName,
+                callType: 'video',
+                peerId: 'meeting',
+                peerName: res.title,
+                peerAvatarUrl: null,
+              },
+              res.token,
+              livekitUrl,
+              {},
+            );
+            callState.acceptIncoming(res.token, livekitUrl);
+          }}
+          onCallBack={(item) => {
+            setStartCallError(null);
+            callState.openPreCall({
+              conversationId: item.conversationId,
+              peerId: item.peer.id,
+              peerName: item.peer.displayName,
+              peerAvatarUrl: item.peer.avatarUrl,
+              callType: item.type,
+            });
+          }}
+        />
       );
     }
     if (activeConversation) {

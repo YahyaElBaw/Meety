@@ -13,9 +13,9 @@ const InviteAcceptPage = lazy(() =>
     default: m.InviteAcceptPage,
   })),
 );
-const GuestMeetingPage = lazy(() =>
-  import('./features/meetings/GuestMeetingPage').then((m) => ({
-    default: m.GuestMeetingPage,
+const PreJoinPage = lazy(() =>
+  import('./features/meetings/PreJoinPage').then((m) => ({
+    default: m.PreJoinPage,
   })),
 );
 
@@ -73,7 +73,8 @@ export function App() {
           }
         >
           <Routes>
-            <Route path="/meet/:slug" element={<GuestMeetingPage />} />
+            <Route path="/m/:code" element={<PreJoinPage />} />
+            <Route path="/meet/:slug" element={<PreJoinPage />} />
             <Route
               path="/invite/:code"
               element={
