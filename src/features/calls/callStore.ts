@@ -35,6 +35,7 @@ interface CallStore extends CallMachineState {
     devices: SelectedDevices,
   ) => void;
   receiveIncoming: (call: ActiveCallInfo) => void;
+  beginConnecting: () => void;
   acceptIncoming: (token: string, livekitUrl: string) => void;
   markConnected: () => void;
   markReconnecting: () => void;
@@ -68,6 +69,9 @@ export const useCallStore = create<CallStore>((set) => ({
     set((state) => ({
       ...callReducer(state, { type: 'RECEIVE_INCOMING', call }),
     })),
+
+  beginConnecting: () =>
+    set((state) => callReducer(state, { type: 'CONNECT' })),
 
   acceptIncoming: (token, livekitUrl) =>
     set((state) => ({

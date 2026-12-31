@@ -5,6 +5,10 @@ import { getSupabaseClient, invokeAuthedApi } from '../auth/supabase';
 import { useCallStore } from './callStore';
 
 const RING_TIMEOUT_MS = 45_000;
+export const CLIENT_DEVICE_ID =
+  typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `dev-${Math.random().toString(36).slice(2)}`;
 
 export function useCallSignaling(userId: string | null) {
   const client = getSupabaseClient();
@@ -44,7 +48,14 @@ export function useCallSignaling(userId: string | null) {
         });
       })
       .on('broadcast', { event: 'call_answered' }, ({ payload }) => {
-        const data = payload as { callId: string; answeredBy: string };
+        const data = payload as {
+          callId: string;
+          answeredBy: string;
+          deviceId?: string;
+        };
+        if (data.deviceId && data.deviceId === CLIENT_DEVICE_ID) {
+          return;
+        }
         const current = useCallStore.getState();
         // If another device of ours answered, stop ringing here
         if (

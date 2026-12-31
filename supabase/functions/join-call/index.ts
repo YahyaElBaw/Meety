@@ -11,6 +11,7 @@ import { getMongoDb } from '../_shared/mongo.ts';
 const JoinCallSchema = z.object({
   callId: z.string().uuid(),
   action: z.enum(['join', 'getRinging']).optional(),
+  deviceId: z.string().max(128).optional(),
 });
 
 Deno.serve(async (req: Request) => {
@@ -93,6 +94,7 @@ Deno.serve(async (req: Request) => {
         broadcastToUser(p.userId, 'call_answered', {
           callId: call._id,
           answeredBy: user.userId,
+          deviceId: parsed.data.deviceId,
         }),
       ),
     );

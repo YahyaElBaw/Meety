@@ -9,7 +9,10 @@ import {
 import { getPublicConfig, invokeAuthedApi } from '../features/auth/supabase';
 import type { UserProfile } from '../features/auth/useAuth';
 import { useCallStore, type SelectedDevices } from '../features/calls/callStore';
-import { useCallSignaling } from '../features/calls/useCallSignaling';
+import {
+  CLIENT_DEVICE_ID,
+  useCallSignaling,
+} from '../features/calls/useCallSignaling';
 import { ChatList } from '../features/chat/ChatList';
 import { ConversationView } from '../features/chat/ConversationView';
 import { useOnlineUsers } from '../features/chat/usePresence';
@@ -161,13 +164,14 @@ export function AppShell({ profile }: AppShellProps) {
   const handleAnswerIncoming = async () => {
     const call = callState.call;
     if (!call) return;
+    callState.beginConnecting();
     try {
       const res = await invokeAuthedApi<{
         callId: string;
         roomName: string;
         token: string;
         url: string | null;
-      }>('join-call', { callId: call.callId });
+      }>('join-call', { callId: call.callId, deviceId: CLIENT_DEVICE_ID });
       callState.acceptIncoming(res.token, res.url || publicConfig.livekitUrl);
     } catch {
       callState.endCall('failed');
