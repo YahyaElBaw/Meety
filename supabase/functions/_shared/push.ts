@@ -1,0 +1,71 @@
+import webpush from 'npm:web-push@3';
+import type { Db } from 'npm:mongodb@6';
+
+export interface PushSubscriptionDoc {
+  _id: string;
+  userId: string;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  deviceLabel?: string | null;
+  createdAt: string;
+}
+
+export interface WebPushPayload {
+  title: string;
+  body: string;
+  url: string;
+  tag: string;
+  callId?: string;
+}
+
+let vapidConfigured = false;
+
+function ensureVapid(): boolean {
+  if (vapidConfigured) return true;
+  const publicKey = Deno.env.get('VAPID_PUBLIC_KEY');
+  const privateKey = Deno.env.get('VAPID_PRIVATE_KEY');
+  const subject =
+    Deno.env.get('VAPID_SUBJECT') || 'mailto:support@meety.app';
+
+  if (!publicKey || !privateKey) return false;
+  webpush.setVapidDetails(subject, publicKey, privateKey);
+  vapidConfigured = true;
+  return true;
+}
+
+export async function sendWebPushToUser(
+  db: Db,
+  userId: string,
+  payload: WebPushPayload,
+): Promise<void> {
+  if (!ensureVapid()) return;
+
+  const subs = await db
+    .collection<PushSubscriptionDoc>('push_subscriptions')
+    .find({ userId })
+    .toArray();
+
+  if (subs.length === 0) return;
+
+  await Promise.all(
+    subs.map(async (sub) => {
+      try {
+        await webpush.sendNotification(
+          {
+            endpoint: sub.endpoint,
+            keys: { p256dh: sub.p256dh, auth: sub.auth },
+          },
+          JSON.stringify(payload),
+        );
+      } catch (err: unknown) {
+        const statusCode = (err as { statusCode?: number })?.statusCode;
+        if (statusCode === 404 || statusCode === 410) {
+          await db
+            .collection<PushSubscriptionDoc>('push_subscriptions')
+            .deleteOne({ _id: sub._id });
+        }
+      }
+    }),
+  );
+}

@@ -4,6 +4,7 @@ import { ProfileSetupPage } from './features/auth/ProfileSetupPage';
 import { SignInPage } from './features/auth/SignInPage';
 import { useAuth } from './features/auth/useAuth';
 import { InviteAcceptPage } from './features/contacts/InviteAcceptPage';
+import { GuestMeetingPage } from './features/meetings/GuestMeetingPage';
 import { AppShell } from './ui/AppShell';
 import { Card } from './ui/Card';
 import { Skeleton } from './ui/Skeleton';
@@ -53,6 +54,7 @@ export function App() {
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
         <Routes>
+          <Route path="/meet/:slug" element={<GuestMeetingPage />} />
           <Route
             path="/invite/:code"
             element={

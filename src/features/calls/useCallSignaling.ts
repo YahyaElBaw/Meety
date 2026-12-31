@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import type { CallType } from '../../core/callStateMachine';
+import type { ActiveCallInfo, CallType } from '../../core/callStateMachine';
 import { getSupabaseClient, invokeAuthedApi } from '../auth/supabase';
 import { useCallStore } from './callStore';
 
@@ -72,6 +72,32 @@ export function useCallSignaling(userId: string | null) {
       void client.removeChannel(channel);
     };
   }, [client, endCall, queryClient, receiveIncoming, resetCall, userId]);
+
+  // Open ringing call when launched from a Web Push notification (?incomingCall=...)
+  useEffect(() => {
+    if (!userId || typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const incomingCallId = params.get('incomingCall');
+    if (!incomingCallId) return;
+
+    void invokeAuthedApi<{ call: ActiveCallInfo }>('join-call', {
+      callId: incomingCallId,
+      action: 'getRinging',
+    })
+      .then((res) => {
+        if (res.call) {
+          receiveIncoming(res.call);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        params.delete('incomingCall');
+        const nextUrl =
+          window.location.pathname +
+          (params.toString() ? `?${params.toString()}` : '');
+        window.history.replaceState({}, '', nextUrl);
+      });
+  }, [receiveIncoming, userId]);
 
   // 45-second ringing timeout -> mark as missed
   useEffect(() => {

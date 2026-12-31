@@ -17,6 +17,7 @@ describe('config', () => {
       supabaseUrl: 'https://demo.supabase.co',
       supabasePublishableKey: 'sb_publishable_123',
       livekitUrl: 'wss://demo.livekit.cloud',
+      vapidPublicKey: '',
     });
     expect(getMissingConfigKeys(config)).toEqual([]);
   });

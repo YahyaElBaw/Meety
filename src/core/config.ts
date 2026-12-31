@@ -4,6 +4,7 @@ export interface PublicConfig {
   supabaseUrl: string;
   supabasePublishableKey: string;
   livekitUrl: string;
+  vapidPublicKey: string;
 }
 
 export function readPublicConfig(
@@ -13,6 +14,7 @@ export function readPublicConfig(
     supabaseUrl: (env.VITE_SUPABASE_URL ?? '').trim().replace(/\/+$/, ''),
     supabasePublishableKey: (env.VITE_SUPABASE_PUBLISHABLE_KEY ?? '').trim(),
     livekitUrl: (env.VITE_LIVEKIT_URL ?? '').trim(),
+    vapidPublicKey: (env.VITE_VAPID_PUBLIC_KEY ?? '').trim(),
   };
 }
 

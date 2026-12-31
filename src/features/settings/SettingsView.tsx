@@ -4,6 +4,7 @@ import { Button } from '../../ui/Button';
 import { Card } from '../../ui/Card';
 import { getSupabaseClient } from '../auth/supabase';
 import type { UserProfile } from '../auth/useAuth';
+import { NotificationsAndInstallCard } from './NotificationsAndInstallCard';
 import { useThemeStore, type ThemePreference } from './themeStore';
 
 interface SettingsViewProps {
@@ -75,6 +76,8 @@ export function SettingsView({ profile }: SettingsViewProps) {
           })}
         </div>
       </Card>
+
+      <NotificationsAndInstallCard />
 
       <Card className="flex flex-col gap-3">
         <span className="text-[13px] font-medium text-[var(--color-text-muted)]">

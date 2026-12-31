@@ -21,3 +21,12 @@ verify_jwt = false
 
 [functions.calls-history]
 verify_jwt = false
+
+[functions.push-subscribe]
+verify_jwt = false
+
+[functions.meetings-api]
+verify_jwt = false
+
+[functions.guest-token]
+verify_jwt = false

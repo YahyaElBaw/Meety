@@ -2,6 +2,7 @@ import { z } from 'npm:zod@3';
 import { AuthError, getServiceSupabase, requireUser } from '../_shared/auth.ts';
 import { corsHeaders, isOriginAllowed, jsonResponse } from '../_shared/cors.ts';
 import { getMongoDb } from '../_shared/mongo.ts';
+import { sendWebPushToUser } from '../_shared/push.ts';
 
 interface ConversationDoc {
   _id: string;
@@ -387,6 +388,20 @@ Deno.serve(async (req: Request) => {
             [`lastReadAt.${user.userId}`]: now,
           },
         },
+      );
+
+      const senderProfile = await profiles.findOne({ _id: user.userId });
+      const senderName = senderProfile?.displayName || user.fullName || 'New message';
+      const recipients = conv.memberIds.filter((id) => id !== user.userId);
+      await Promise.all(
+        recipients.map((recipientId) =>
+          sendWebPushToUser(db, recipientId, {
+            title: senderName,
+            body: preview,
+            url: `/?chat=${conv._id}`,
+            tag: `chat-${conv._id}`,
+          }),
+        ),
       );
 
       return jsonResponse(

@@ -1,9 +1,39 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
+import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [
+    react(),
+    tailwindcss(),
+    VitePWA({
+      strategies: 'injectManifest',
+      srcDir: 'src',
+      filename: 'sw.ts',
+      registerType: 'autoUpdate',
+      injectManifest: {
+        maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
+      },
+      manifest: {
+        name: 'Meety',
+        short_name: 'Meety',
+        description: 'Calm, fast calls and messages for PC and iPhone.',
+        theme_color: '#2B4BF2',
+        background_color: '#EEF1F9',
+        display: 'standalone',
+        start_url: '/',
+        icons: [
+          {
+            src: '/app-icon.jpeg',
+            sizes: '512x512',
+            type: 'image/jpeg',
+            purpose: 'any maskable',
+          },
+        ],
+      },
+    }),
+  ],
   server: {
     host: true,
     port: 5173,

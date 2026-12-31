@@ -1,5 +1,5 @@
 import { z } from 'npm:zod@3';
-import { AuthError, requireUser } from '../_shared/auth.ts';
+import { AuthError, getServiceSupabase, requireUser } from '../_shared/auth.ts';
 import {
   broadcastToUser,
   issueLivekitToken,
@@ -10,6 +10,7 @@ import { getMongoDb } from '../_shared/mongo.ts';
 
 const JoinCallSchema = z.object({
   callId: z.string().uuid(),
+  action: z.enum(['join', 'getRinging']).optional(),
 });
 
 Deno.serve(async (req: Request) => {
@@ -41,6 +42,36 @@ Deno.serve(async (req: Request) => {
 
     if (!call || !['ringing', 'active'].includes(call.status)) {
       return jsonResponse({ error: 'Call is no longer available.' }, 410, origin);
+    }
+
+    if (parsed.data.action === 'getRinging') {
+      const caller = await db
+        .collection<{ _id: string; displayName: string; avatarPath?: string | null }>('profiles')
+        .findOne({ _id: call.startedBy });
+      let callerAvatarUrl: string | null = null;
+      if (caller?.avatarPath) {
+        const service = getServiceSupabase();
+        const { data } = await service.storage
+          .from('avatars')
+          .createSignedUrl(caller.avatarPath, 3600);
+        callerAvatarUrl = data?.signedUrl ?? null;
+      }
+
+      return jsonResponse(
+        {
+          call: {
+            callId: call._id,
+            conversationId: call.conversationId,
+            roomName: call.roomName,
+            callType: call.type,
+            peerId: call.startedBy,
+            peerName: caller?.displayName || 'Caller',
+            peerAvatarUrl: callerAvatarUrl,
+          },
+        },
+        200,
+        origin,
+      );
     }
 
     const now = new Date().toISOString();

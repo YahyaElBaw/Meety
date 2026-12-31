@@ -18,6 +18,7 @@ import { ChatList } from '../features/chat/ChatList';
 import { ConversationView } from '../features/chat/ConversationView';
 import { useOnlineUsers } from '../features/chat/usePresence';
 import { PeopleView } from '../features/contacts/PeopleView';
+import { MeetingsPanel } from '../features/meetings/MeetingsPanel';
 import { SettingsView } from '../features/settings/SettingsView';
 import { strings } from '../strings/en';
 import { Avatar } from './Avatar';
@@ -218,19 +219,41 @@ export function AppShell({ profile }: AppShellProps) {
     }
     if (activeTab === 'calls') {
       return (
-        <CallsHistoryView
-          currentUserId={profile.id}
-          onCallBack={(item) => {
-            setStartCallError(null);
-            callState.openPreCall({
-              conversationId: item.conversationId,
-              peerId: item.peer.id,
-              peerName: item.peer.displayName,
-              peerAvatarUrl: item.peer.avatarUrl,
-              callType: item.type,
-            });
-          }}
-        />
+        <div className="flex w-full flex-col">
+          <MeetingsPanel
+            onJoinAsHost={(res) => {
+              const livekitUrl = res.url || publicConfig.livekitUrl;
+              callState.startOutgoing(
+                {
+                  callId: res.meetingId,
+                  conversationId: '',
+                  roomName: res.roomName,
+                  callType: 'video',
+                  peerId: 'meeting',
+                  peerName: res.title,
+                  peerAvatarUrl: null,
+                },
+                res.token,
+                livekitUrl,
+                {},
+              );
+              callState.acceptIncoming(res.token, livekitUrl);
+            }}
+          />
+          <CallsHistoryView
+            currentUserId={profile.id}
+            onCallBack={(item) => {
+              setStartCallError(null);
+              callState.openPreCall({
+                conversationId: item.conversationId,
+                peerId: item.peer.id,
+                peerName: item.peer.displayName,
+                peerAvatarUrl: item.peer.avatarUrl,
+                callType: item.type,
+              });
+            }}
+          />
+        </div>
       );
     }
     if (activeConversation) {

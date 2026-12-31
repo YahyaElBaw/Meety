@@ -7,6 +7,7 @@ import {
 } from '../_shared/callHelpers.ts';
 import { corsHeaders, isOriginAllowed, jsonResponse } from '../_shared/cors.ts';
 import { getMongoDb } from '../_shared/mongo.ts';
+import { sendWebPushToUser } from '../_shared/push.ts';
 
 const StartCallSchema = z.object({
   conversationId: z.string().uuid(),
@@ -156,10 +157,10 @@ Deno.serve(async (req: Request) => {
 
     const lk = await issueLivekitToken(roomName, user.userId, callerName);
 
-    // Notify all invited users on their private Realtime channels
+    // Notify all invited users on their private Realtime channels + Web Push
     await Promise.all(
-      otherIds.map((id) =>
-        broadcastToUser(id, 'call_invite', {
+      otherIds.map(async (id) => {
+        await broadcastToUser(id, 'call_invite', {
           callId,
           conversationId: conv._id,
           roomName,
@@ -167,8 +168,18 @@ Deno.serve(async (req: Request) => {
           callerId: user.userId,
           callerName,
           callerAvatarUrl,
-        }),
-      ),
+        });
+        await sendWebPushToUser(db, id, {
+          title: callerName,
+          body:
+            parsed.data.type === 'video'
+              ? 'Incoming video call'
+              : 'Incoming audio call',
+          url: `/?incomingCall=${callId}`,
+          tag: `call-${callId}`,
+          callId,
+        });
+      }),
     );
 
     return jsonResponse(
