@@ -30,6 +30,10 @@ const ActionSchema = z.discriminatedUnion('action', [
     action: z.literal('lookup'),
     username: z.string().trim().toLowerCase().min(1).max(30),
   }),
+  z.object({
+    action: z.literal('search'),
+    query: z.string().trim().min(2).max(40),
+  }),
 ]);
 
 async function signAvatarUrl(avatarPath?: string | null): Promise<string | null> {
@@ -176,6 +180,50 @@ Deno.serve(async (req: Request) => {
         200,
         origin,
       );
+    }
+
+    if (parsed.data.action === 'search') {
+      const cleanQuery = parsed.data.query.replace(/^@+/, '').trim();
+      if (cleanQuery.length < 2) {
+        return jsonResponse({ results: [] }, 200, origin);
+      }
+
+      const escaped = cleanQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const regex = new RegExp(escaped, 'i');
+
+      const blockedRows = await db
+        .collection<{ ownerId: string; contactId: string; status: string }>('contacts')
+        .find({
+          status: 'blocked',
+          $or: [{ ownerId: user.userId }, { contactId: user.userId }],
+        })
+        .toArray();
+
+      const blockedIds = new Set<string>([user.userId]);
+      for (const b of blockedRows) {
+        blockedIds.add(b.ownerId);
+        blockedIds.add(b.contactId);
+      }
+
+      const matches = await profiles
+        .find({
+          _id: { $nin: Array.from(blockedIds) },
+          username: { $type: 'string', $ne: '' },
+          $or: [{ username: regex }, { displayName: regex }],
+        })
+        .limit(10)
+        .toArray();
+
+      const results = await Promise.all(
+        matches.map(async (p) => ({
+          id: p._id,
+          username: p.username ?? null,
+          displayName: p.displayName,
+          avatarUrl: await signAvatarUrl(p.avatarPath),
+        })),
+      );
+
+      return jsonResponse({ results }, 200, origin);
     }
 
     // lookup

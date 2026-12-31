@@ -1,7 +1,7 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link2, MessageSquare, ShieldBan, UserPlus } from 'lucide-react';
-import type { ContactsListResponse } from '../../core/chatTypes';
+import { Link2, MessageSquare, Search, ShieldBan, UserPlus } from 'lucide-react';
+import type { ContactsListResponse, ProfileSummary } from '../../core/chatTypes';
 import { strings } from '../../strings/en';
 import { Avatar } from '../../ui/Avatar';
 import { Button } from '../../ui/Button';
@@ -22,8 +22,31 @@ export function PeopleView({
 }: PeopleViewProps) {
   const queryClient = useQueryClient();
   const [username, setUsername] = useState('');
+  const [debouncedQuery, setDebouncedQuery] = useState('');
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const clean = username.trim().replace(/^@+/, '');
+    if (clean.length < 2) {
+      setDebouncedQuery('');
+      return;
+    }
+    const id = window.setTimeout(() => {
+      setDebouncedQuery(clean);
+    }, 250);
+    return () => window.clearTimeout(id);
+  }, [username]);
+
+  const searchQuery = useQuery<{ results: ProfileSummary[] }>({
+    queryKey: ['profile-search', debouncedQuery],
+    enabled: debouncedQuery.length >= 2,
+    queryFn: () =>
+      invokeAuthedApi<{ results: ProfileSummary[] }>('profile-api', {
+        action: 'search',
+        query: debouncedQuery,
+      }),
+  });
 
   const contactsQuery = useQuery<ContactsListResponse>({
     queryKey: ['contacts'],
@@ -134,10 +157,72 @@ export function PeopleView({
             />
           </div>
           <Button type="submit" disabled={addMutation.isPending}>
-            <UserPlus className="h-4 w-4" aria-hidden="true" />
+            <Search className="h-4 w-4" aria-hidden="true" />
             <span>{strings.people.addButton}</span>
           </Button>
         </form>
+
+        {debouncedQuery.length >= 2 ? (
+          <div className="mt-3 flex flex-col gap-2 border-t border-[var(--color-surface-subtle)] pt-3">
+            {searchQuery.isLoading ? (
+              <p className="text-[13px] text-[var(--color-text-muted)]">
+                {strings.people.searching}
+              </p>
+            ) : (searchQuery.data?.results.length ?? 0) === 0 ? (
+              <p className="text-[13px] text-[var(--color-text-muted)]">
+                {strings.people.noSearchResults}
+              </p>
+            ) : (
+              searchQuery.data?.results.map((person) => {
+                const isAccepted = data?.accepted.some((c) => c.id === person.id);
+                const isOutgoing = data?.outgoing.some((c) => c.id === person.id);
+                return (
+                  <div
+                    key={person.id}
+                    className="flex items-center justify-between gap-3 rounded-[14px] px-2 py-1.5 hover:bg-[var(--color-surface-subtle)]"
+                  >
+                    <div className="flex min-w-0 items-center gap-3">
+                      <Avatar
+                        src={person.avatarUrl}
+                        name={person.displayName || person.username || '?'}
+                        size="sm"
+                      />
+                      <div className="min-w-0">
+                        <p className="truncate text-[15px] font-medium">
+                          {person.displayName}
+                        </p>
+                        {person.username ? (
+                          <p className="truncate text-[13px] text-[var(--color-text-muted)]">
+                            @{person.username}
+                          </p>
+                        ) : null}
+                      </div>
+                    </div>
+                    {isAccepted ? (
+                      <span className="text-[13px] text-[var(--color-green)]">
+                        {strings.people.alreadyConnected}
+                      </span>
+                    ) : isOutgoing ? (
+                      <span className="text-[13px] text-[var(--color-text-muted)]">
+                        {strings.people.pendingStatus}
+                      </span>
+                    ) : person.username ? (
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        disabled={addMutation.isPending}
+                        onClick={() => addMutation.mutate(person.username!)}
+                      >
+                        <UserPlus className="h-4 w-4" aria-hidden="true" />
+                        <span>{strings.people.addButton}</span>
+                      </Button>
+                    ) : null}
+                  </div>
+                );
+              })
+            )}
+          </div>
+        ) : null}
 
         {feedback ? (
           <p className="mt-2 text-[13px] text-[var(--color-green)]">{feedback}</p>
