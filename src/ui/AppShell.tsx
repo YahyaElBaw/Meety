@@ -18,6 +18,10 @@ import {
   CLIENT_DEVICE_ID,
   useCallSignaling,
 } from '../features/calls/useCallSignaling';
+import {
+  playCallAcceptSfx,
+  playCallEndSfx,
+} from '../features/calls/useRingtone';
 import { ChatList } from '../features/chat/ChatList';
 import { ConversationView } from '../features/chat/ConversationView';
 import { useOnlineUsers } from '../features/chat/usePresence';
@@ -246,7 +250,9 @@ export function AppShell({ profile }: AppShellProps) {
         url: string | null;
       }>('join-call', { callId: call.callId, deviceId: CLIENT_DEVICE_ID });
       callState.acceptIncoming(res.token, res.url || publicConfig.livekitUrl);
+      playCallAcceptSfx();
     } catch {
+      playCallEndSfx();
       callState.endCall('failed');
       callState.resetCall();
     }
@@ -255,6 +261,7 @@ export function AppShell({ profile }: AppShellProps) {
   const handleDeclineIncoming = async () => {
     const call = callState.call;
     if (!call) return;
+    playCallEndSfx();
     try {
       await invokeAuthedApi('end-call', {
         callId: call.callId,
@@ -269,6 +276,7 @@ export function AppShell({ profile }: AppShellProps) {
   const handleLeaveOrCancelCall = async () => {
     const call = callState.call;
     const status = callState.status;
+    playCallEndSfx();
     callState.endCall('ended');
     callState.resetCall();
     if (!call) return;

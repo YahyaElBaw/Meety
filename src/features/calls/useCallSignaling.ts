@@ -4,6 +4,7 @@ import type { ActiveCallInfo, CallType } from '../../core/callStateMachine';
 import { playNotificationChime } from '../../core/notificationSound';
 import { getSupabaseClient, invokeAuthedApi } from '../auth/supabase';
 import { useCallStore } from './callStore';
+import { playCallAcceptSfx, playCallEndSfx } from './useRingtone';
 
 const RING_TIMEOUT_MS = 45_000;
 export const CLIENT_DEVICE_ID =
@@ -65,6 +66,7 @@ export function useCallSignaling(userId: string | null) {
           current.status === 'outgoing' &&
           current.call?.callId === data.callId
         ) {
+          playCallAcceptSfx();
           beginConnecting();
           markConnected();
           return;
@@ -83,6 +85,7 @@ export function useCallSignaling(userId: string | null) {
         const data = payload as { callId: string; status: string };
         const current = useCallStore.getState();
         if (current.call?.callId === data.callId) {
+          playCallEndSfx();
           endCall(data.status);
           resetCall();
         }
