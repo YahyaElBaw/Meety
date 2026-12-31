@@ -24,7 +24,10 @@ import {
 } from 'livekit-client';
 import {
   Activity,
+  ChevronLeft,
+  ChevronRight,
   Hand,
+  Maximize,
   Maximize2,
   MessageSquare,
   Mic,
@@ -34,8 +37,10 @@ import {
   MonitorOff,
   MoreHorizontal,
   PhoneOff,
+  PictureInPicture2,
   Send,
   Sparkles,
+  Users,
   Video,
   VideoOff,
   Volume2,
@@ -49,12 +54,25 @@ import {
   buildScreenShareOptions,
   buildVideoCaptureDefaults,
 } from '../../core/media/quality';
+import {
+  getGridPageSize,
+  paginateItems,
+  resolveEffectiveLayout,
+  upsertRaisedHand,
+  type MeetingLayoutMode,
+  type RaisedHandEntry,
+} from '../../core/meetings/layoutEngine';
 import { isAppleTouchDevice } from '../../core/pushHelpers';
 import { strings } from '../../strings/en';
 import { Avatar } from '../../ui/Avatar';
 import { getSupabaseClient, invokeAuthedApi } from '../auth/supabase';
 import { ConversationView } from '../chat/ConversationView';
 import { useVisualViewportKeyboardOffset } from '../chat/useVisualViewportOffset';
+import {
+  MeetingChatPanel,
+  type MeetingChatItem,
+} from '../meetings/MeetingChatPanel';
+import { MeetingPeoplePanel } from '../meetings/MeetingPeoplePanel';
 import { useCallStore, type SelectedDevices } from './callStore';
 import { ConnectionDetailsPanel } from './ConnectionDetailsPanel';
 import { SignalIndicator } from './SignalIndicator';
@@ -212,15 +230,31 @@ function ActiveCallStage({
   );
   const [mediaAnnouncement, setMediaAnnouncement] = useState('');
   const [chatOpen, setChatOpen] = useState(false);
+  const [peopleOpen, setPeopleOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [layoutMode, setLayoutMode] = useState<MeetingLayoutMode>('auto');
+  const [gridPage, setGridPage] = useState(0);
+  const [pinnedIdentity, setPinnedIdentity] = useState<string | null>(null);
+  const [debouncedSpeakerId, setDebouncedSpeakerId] = useState<string | null>(
+    null,
+  );
+  const [unreadChatCount, setUnreadChatCount] = useState(0);
+  const [meetingMessages, setMeetingMessages] = useState<MeetingChatItem[]>([]);
+  const [reactions, setReactions] = useState<
+    Array<{ id: string; senderName: string; emoji: string }>
+  >([]);
   const [quickReply, setQuickReply] = useState('');
   const [sendingQuickReply, setSendingQuickReply] = useState(false);
   const [floatingBubbles, setFloatingBubbles] = useState<
     Array<{ id: string; senderName: string; body: string }>
   >([]);
-  const [raisedHands, setRaisedHands] = useState<Record<string, boolean>>({});
+  const [raisedHandQueue, setRaisedHandQueue] = useState<RaisedHandEntry[]>([]);
   const [blurEnabled, setBlurEnabled] = useState(false);
   const [videoShareMode, setVideoShareMode] = useState(false);
+
+  const isMobile =
+    typeof navigator !== 'undefined' &&
+    isAppleTouchDevice(navigator.userAgent, navigator.maxTouchPoints ?? 0);
 
   const controlsBarRef = useRef<HTMLDivElement | null>(null);
   const hideTimerRef = useRef<number | null>(null);
@@ -366,7 +400,19 @@ function ActiveCallStage({
     };
   }, [supportsAudioOutputSwitch]);
 
-  // Room events: audio playback, reconnection, connection quality, raise hand DataChannel
+  // 1.5s active-speaker debounce so Speaker layout does not jump rapidly
+  useEffect(() => {
+    const activeSpeaker = participants.find((p) => !p.isLocal && p.isSpeaking);
+    if (!activeSpeaker || activeSpeaker.identity === debouncedSpeakerId) {
+      return;
+    }
+    const id = window.setTimeout(() => {
+      setDebouncedSpeakerId(activeSpeaker.identity);
+    }, 1500);
+    return () => window.clearTimeout(id);
+  }, [debouncedSpeakerId, participants]);
+
+  // Room events: audio playback, reconnection, connection quality, entry chime, DataChannel
   useEffect(() => {
     const onAudioPlayback = () => setCanPlaybackAudio(room.canPlaybackAudio);
     const onConnState = (state: ConnectionState) => {
@@ -387,6 +433,33 @@ function ActiveCallStage({
         );
       }
     };
+    const onParticipantConnected = () => {
+      // Gentle entry chime when <= 5 people are in the room
+      if (room.remoteParticipants.size + 1 <= 5 && typeof window !== 'undefined') {
+        try {
+          const AudioCtx = window.AudioContext;
+          if (AudioCtx) {
+            const ctx = new AudioCtx();
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = 'sine';
+            osc.frequency.value = 660;
+            gain.gain.setValueAtTime(0.04, ctx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(
+              0.0001,
+              ctx.currentTime + 0.18,
+            );
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start();
+            osc.stop(ctx.currentTime + 0.2);
+            window.setTimeout(() => void ctx.close().catch(() => {}), 300);
+          }
+        } catch {
+          // Ignore audio context errors
+        }
+      }
+    };
     const onDataReceived = (
       payload: Uint8Array,
       participant?: Participant,
@@ -396,19 +469,51 @@ function ActiveCallStage({
         const parsed = JSON.parse(new TextDecoder().decode(payload)) as {
           type?: string;
           raised?: boolean;
+          raisedAt?: number;
+          emoji?: string;
+          id?: string;
+          body?: string;
+          createdAt?: string;
         };
+        const senderName = participant.name || participant.identity;
+
         if (parsed.type === 'raise_hand') {
           const raised = Boolean(parsed.raised);
-          setRaisedHands((prev) => ({
-            ...prev,
-            [participant.identity]: raised,
-          }));
+          setRaisedHandQueue((prev) =>
+            upsertRaisedHand(
+              prev,
+              {
+                identity: participant.identity,
+                name: senderName,
+                raisedAt: parsed.raisedAt ?? Date.now(),
+              },
+              raised,
+            ),
+          );
           if (raised) {
-            setMediaAnnouncement(
-              strings.calls.handRaisedNotice(
-                participant.name || participant.identity,
-              ),
-            );
+            setMediaAnnouncement(strings.calls.handRaisedNotice(senderName));
+          }
+        } else if (parsed.type === 'reaction' && parsed.emoji) {
+          const reactionId = parsed.id ?? `${Date.now()}-${Math.random()}`;
+          setReactions((prev) => [
+            ...prev.slice(-4),
+            { id: reactionId, senderName, emoji: parsed.emoji! },
+          ]);
+          window.setTimeout(() => {
+            setReactions((prev) => prev.filter((r) => r.id !== reactionId));
+          }, 3000);
+        } else if (parsed.type === 'meeting_chat' && parsed.body) {
+          const item: MeetingChatItem = {
+            id: parsed.id ?? `${Date.now()}-${Math.random()}`,
+            senderIdentity: participant.identity,
+            senderName,
+            body: parsed.body,
+            createdAt: parsed.createdAt ?? new Date().toISOString(),
+          };
+          setMeetingMessages((prev) => [...prev, item]);
+          pushBubble(item.id, senderName, item.body);
+          if (!chatOpen) {
+            setUnreadChatCount((c) => c + 1);
           }
         }
       } catch {
@@ -419,15 +524,17 @@ function ActiveCallStage({
     room.on(RoomEvent.AudioPlaybackStatusChanged, onAudioPlayback);
     room.on(RoomEvent.ConnectionStateChanged, onConnState);
     room.on(RoomEvent.ConnectionQualityChanged, onQualityChanged);
+    room.on(RoomEvent.ParticipantConnected, onParticipantConnected);
     room.on(RoomEvent.DataReceived, onDataReceived);
 
     return () => {
       room.off(RoomEvent.AudioPlaybackStatusChanged, onAudioPlayback);
       room.off(RoomEvent.ConnectionStateChanged, onConnState);
       room.off(RoomEvent.ConnectionQualityChanged, onQualityChanged);
+      room.off(RoomEvent.ParticipantConnected, onParticipantConnected);
       room.off(RoomEvent.DataReceived, onDataReceived);
     };
-  }, [onReconnected, onReconnecting, room]);
+  }, [chatOpen, onReconnected, onReconnecting, pushBubble, room]);
 
   // Apply or remove background blur processor when toggled
   useEffect(() => {
@@ -505,19 +612,70 @@ function ActiveCallStage({
     videoShareMode,
   ]);
 
-  const isLocalHandRaised = Boolean(raisedHands[localParticipant.identity]);
+  const isLocalHandRaised = raisedHandQueue.some(
+    (h) => h.identity === localParticipant.identity,
+  );
 
   const handleToggleRaiseHand = useCallback(() => {
     const next = !isLocalHandRaised;
-    setRaisedHands((prev) => ({
-      ...prev,
-      [localParticipant.identity]: next,
-    }));
+    const raisedAt = Date.now();
+    setRaisedHandQueue((prev) =>
+      upsertRaisedHand(
+        prev,
+        {
+          identity: localParticipant.identity,
+          name: localParticipant.name || currentUserName,
+          raisedAt,
+        },
+        next,
+      ),
+    );
     const bytes = new TextEncoder().encode(
-      JSON.stringify({ type: 'raise_hand', raised: next }),
+      JSON.stringify({ type: 'raise_hand', raised: next, raisedAt }),
     );
     void localParticipant.publishData(bytes, { reliable: true }).catch(() => {});
-  }, [isLocalHandRaised, localParticipant]);
+  }, [currentUserName, isLocalHandRaised, localParticipant]);
+
+  const handleSendReaction = useCallback(
+    (emoji: string) => {
+      const id = `${Date.now()}-${Math.random()}`;
+      setReactions((prev) => [
+        ...prev.slice(-4),
+        { id, senderName: strings.calls.youLabel, emoji },
+      ]);
+      window.setTimeout(() => {
+        setReactions((prev) => prev.filter((r) => r.id !== id));
+      }, 3000);
+      const bytes = new TextEncoder().encode(
+        JSON.stringify({ type: 'reaction', id, emoji }),
+      );
+      void localParticipant
+        .publishData(bytes, { reliable: true })
+        .catch(() => {});
+    },
+    [localParticipant],
+  );
+
+  const handleSendMeetingChat = useCallback(
+    (body: string) => {
+      const item: MeetingChatItem = {
+        id: crypto.randomUUID(),
+        senderIdentity: localParticipant.identity,
+        senderName: localParticipant.name || currentUserName,
+        body,
+        createdAt: new Date().toISOString(),
+      };
+      setMeetingMessages((prev) => [...prev, item]);
+      pushBubble(item.id, strings.calls.youLabel, body);
+      const bytes = new TextEncoder().encode(
+        JSON.stringify({ type: 'meeting_chat', ...item }),
+      );
+      void localParticipant
+        .publishData(bytes, { reliable: true })
+        .catch(() => {});
+    },
+    [currentUserName, localParticipant, pushBubble],
+  );
 
   const handleEnd = useCallback(() => {
     void room.disconnect(true);
@@ -540,6 +698,19 @@ function ActiveCallStage({
       } else if (key === 's') {
         e.preventDefault();
         handleToggleScreenShare();
+      } else if (key === 'h') {
+        e.preventDefault();
+        handleToggleRaiseHand();
+      } else if (key === 'c') {
+        e.preventDefault();
+        setChatOpen((prev) => {
+          const next = !prev;
+          if (next) {
+            setUnreadChatCount(0);
+            setPeopleOpen(false);
+          }
+          return next;
+        });
       } else if (e.key === 'Escape' && !minimised) {
         e.preventDefault();
         onMinimiseChange(true);
@@ -550,6 +721,7 @@ function ActiveCallStage({
   }, [
     handleToggleCamera,
     handleToggleMic,
+    handleToggleRaiseHand,
     handleToggleScreenShare,
     minimised,
     onMinimiseChange,
@@ -558,6 +730,23 @@ function ActiveCallStage({
   const durationText = `${String(Math.floor(elapsedSec / 60)).padStart(2, '0')}:${String(elapsedSec % 60).padStart(2, '0')}`;
   const remoteParticipants = participants.filter((p) => !p.isLocal);
   const localCameraTrack = cameraTracks.find((t) => t.participant.isLocal);
+  const effectiveLayout = resolveEffectiveLayout(
+    layoutMode,
+    participants.length,
+    Boolean(activeScreenTrack),
+  );
+  const gridPageSize = getGridPageSize(isMobile);
+  const { pageItems: pagedParticipants, totalPages, safePage } = paginateItems(
+    participants,
+    gridPage,
+    gridPageSize,
+  );
+  const featuredParticipant =
+    participants.find((p) => p.identity === pinnedIdentity) ??
+    participants.find((p) => p.identity === debouncedSpeakerId) ??
+    remoteParticipants[0] ??
+    localParticipant;
+  const raisedSet = new Set(raisedHandQueue.map((h) => h.identity));
 
   if (minimised) {
     return (
@@ -689,7 +878,7 @@ function ActiveCallStage({
       {/* Main stage + optional in-call chat drawer */}
       <main className="relative flex min-h-0 flex-1 gap-3 px-4 pb-2">
         <div className="relative flex min-h-0 flex-1">
-          {activeScreenTrack ? (
+          {effectiveLayout === 'screenshare' && activeScreenTrack ? (
             <div className="flex h-full w-full flex-col gap-3 lg:flex-row">
               <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-[14px] bg-[#0b1020]">
                 <div className="bg-[var(--color-stage-surface)] px-3 py-2 text-[13px]">
@@ -719,7 +908,7 @@ function ActiveCallStage({
                         avatarUrl={null}
                         participant={p}
                         trackRef={track}
-                        handRaised={Boolean(raisedHands[p.identity])}
+                        handRaised={raisedSet.has(p.identity)}
                       />
                     </div>
                   );
@@ -736,30 +925,27 @@ function ActiveCallStage({
                 </div>
               </div>
             </div>
-          ) : remoteParticipants.length <= 1 ? (
+          ) : effectiveLayout === 'speaker' ? (
             <div className="relative h-full w-full">
               <VoiceGlowTile
                 name={
-                  remoteParticipants[0]?.name ||
-                  remoteParticipants[0]?.identity ||
-                  call.peerName
+                  featuredParticipant.isLocal
+                    ? strings.calls.youLabel
+                    : featuredParticipant.name ||
+                      featuredParticipant.identity ||
+                      call.peerName
                 }
-                avatarUrl={call.peerAvatarUrl}
-                participant={remoteParticipants[0]}
-                trackRef={
-                  remoteParticipants[0]
-                    ? cameraTracks.find(
-                        (t) => t.participant.sid === remoteParticipants[0].sid,
-                      )
-                    : undefined
+                avatarUrl={
+                  featuredParticipant.isLocal ? null : call.peerAvatarUrl
                 }
-                handRaised={
-                  remoteParticipants[0]
-                    ? Boolean(raisedHands[remoteParticipants[0].identity])
-                    : false
-                }
+                participant={featuredParticipant}
+                trackRef={cameraTracks.find(
+                  (t) => t.participant.sid === featuredParticipant.sid,
+                )}
+                isLocal={featuredParticipant.isLocal}
+                handRaised={raisedSet.has(featuredParticipant.identity)}
               />
-              {isCameraEnabled ? (
+              {isCameraEnabled && !featuredParticipant.isLocal ? (
                 <div className="absolute bottom-3 end-3 h-36 w-28 overflow-hidden rounded-[14px] shadow-xl sm:h-40 sm:w-56">
                   <VoiceGlowTile
                     name={strings.calls.youLabel}
@@ -773,29 +959,78 @@ function ActiveCallStage({
               ) : null}
             </div>
           ) : (
-            <div
-              className={`grid h-full w-full gap-3 ${getGroupGridClass(
-                participants.length,
-              )}`}
-            >
-              {participants.map((p) => {
-                const track = cameraTracks.find(
-                  (t) => t.participant.sid === p.sid,
-                );
-                return (
-                  <VoiceGlowTile
-                    key={p.sid}
-                    name={p.isLocal ? strings.calls.youLabel : p.name || p.identity}
-                    avatarUrl={null}
-                    participant={p}
-                    trackRef={track}
-                    isLocal={p.isLocal}
-                    handRaised={Boolean(raisedHands[p.identity])}
-                  />
-                );
-              })}
+            <div className="flex h-full w-full flex-col gap-2">
+              <div
+                className={`grid min-h-0 flex-1 gap-2 ${getGroupGridClass(
+                  pagedParticipants.length,
+                )}`}
+              >
+                {pagedParticipants.map((p) => {
+                  const track = cameraTracks.find(
+                    (t) => t.participant.sid === p.sid,
+                  );
+                  return (
+                    <VoiceGlowTile
+                      key={p.sid}
+                      name={
+                        p.isLocal ? strings.calls.youLabel : p.name || p.identity
+                      }
+                      avatarUrl={null}
+                      participant={p}
+                      trackRef={track}
+                      isLocal={p.isLocal}
+                      handRaised={raisedSet.has(p.identity)}
+                    />
+                  );
+                })}
+              </div>
+
+              {totalPages > 1 ? (
+                <div className="flex items-center justify-center gap-3 py-1 text-[13px]">
+                  <button
+                    type="button"
+                    disabled={safePage === 0}
+                    onClick={() => setGridPage((p) => Math.max(0, p - 1))}
+                    aria-label="Previous page"
+                    className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--color-stage-surface)] disabled:opacity-40"
+                  >
+                    <ChevronLeft className="h-4 w-4" />
+                  </button>
+                  <span className="tabular-nums text-[var(--color-stage-muted)]">
+                    {safePage + 1} / {totalPages}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={safePage >= totalPages - 1}
+                    onClick={() =>
+                      setGridPage((p) => Math.min(totalPages - 1, p + 1))
+                    }
+                    aria-label="Next page"
+                    className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--color-stage-surface)] disabled:opacity-40"
+                  >
+                    <ChevronRight className="h-4 w-4" />
+                  </button>
+                </div>
+              ) : null}
             </div>
           )}
+
+          {/* Floating reactions */}
+          {reactions.length > 0 ? (
+            <div className="pointer-events-none absolute top-3 end-3 z-20 flex flex-col items-end gap-1">
+              {reactions.map((r) => (
+                <div
+                  key={r.id}
+                  className="rounded-full bg-black/65 px-3 py-1 text-[14px] text-white backdrop-blur-sm"
+                >
+                  <span>{r.emoji}</span>{' '}
+                  <span className="text-[12px] text-[var(--color-stage-muted)]">
+                    {r.senderName}
+                  </span>
+                </div>
+              ))}
+            </div>
+          ) : null}
 
           {/* Floating message bubbles over video / shared screen */}
           {floatingBubbles.length > 0 ? (
@@ -818,25 +1053,59 @@ function ActiveCallStage({
           ) : null}
         </div>
 
-        {/* Desktop in-call chat side drawer */}
-        {chatOpen && conversation ? (
+        {/* Desktop in-call chat side drawer (conversation or meeting chat) */}
+        {chatOpen ? (
           <div className="hidden lg:flex lg:w-80 lg:flex-col lg:overflow-hidden lg:rounded-[14px] lg:bg-[var(--color-bg)] lg:text-[var(--color-text)]">
             <div className="min-h-0 flex-1">
-              <ConversationView
-                conversation={conversation}
-                currentUserId={currentUserId}
-                currentUserName={currentUserName}
-                onlineUsers={onlineUsers}
-              />
+              {conversation ? (
+                <ConversationView
+                  conversation={conversation}
+                  currentUserId={currentUserId}
+                  currentUserName={currentUserName}
+                  onlineUsers={onlineUsers}
+                />
+              ) : (
+                <MeetingChatPanel
+                  messages={meetingMessages}
+                  localIdentity={localParticipant.identity}
+                  onSend={handleSendMeetingChat}
+                  onClose={() => setChatOpen(false)}
+                />
+              )}
             </div>
+          </div>
+        ) : null}
+
+        {/* People panel (PC drawer or mobile overlay) */}
+        {peopleOpen ? (
+          <div className="fixed inset-0 z-50 flex flex-col lg:static lg:z-auto lg:w-80 lg:overflow-hidden lg:rounded-[14px]">
+            <MeetingPeoplePanel
+              participants={participants}
+              raisedHands={raisedHandQueue}
+              pinnedIdentity={pinnedIdentity}
+              onTogglePin={(id) =>
+                setPinnedIdentity((prev) => (prev === id ? null : id))
+              }
+              onClose={() => setPeopleOpen(false)}
+            />
           </div>
         ) : null}
       </main>
 
       {/* Mobile quick-reply input bar (slides above keyboard while stream stays fixed) */}
-      {chatOpen && conversation ? (
+      {chatOpen ? (
         <form
-          onSubmit={handleSendQuickReply}
+          onSubmit={(e) => {
+            if (conversation) {
+              void handleSendQuickReply(e);
+            } else {
+              e.preventDefault();
+              const text = quickReply.trim();
+              if (!text) return;
+              setQuickReply('');
+              handleSendMeetingChat(text);
+            }
+          }}
           className="fixed inset-x-4 z-50 flex items-center gap-2 rounded-full bg-[var(--color-stage-surface)] p-1.5 shadow-xl transition-[bottom] duration-150 ease-out lg:hidden"
           style={{
             bottom:
@@ -872,7 +1141,7 @@ function ActiveCallStage({
         </form>
       ) : null}
 
-      {/* Controls bar: Microphone, Camera, Share screen, Chat, More, End */}
+      {/* Controls bar: Microphone, Camera, Share screen, Raise hand, Chat, People, More, Leave */}
       <footer
         ref={controlsBarRef}
         className={`flex justify-center px-4 py-4 transition-opacity duration-200 ${
@@ -953,21 +1222,74 @@ function ActiveCallStage({
             </button>
           ) : null}
 
-          {conversation ? (
-            <button
-              type="button"
-              onClick={() => setChatOpen((prev) => !prev)}
-              aria-label={strings.calls.chatButton}
-              className={`flex h-[56px] min-w-[56px] items-center justify-center gap-2 rounded-full px-4 text-[15px] font-medium ${
-                chatOpen
-                  ? 'bg-[var(--color-cobalt)]'
-                  : 'bg-[var(--color-stage-surface)]'
-              }`}
-            >
-              <MessageSquare className="h-5 w-5" />
-              <span className="hidden lg:inline">{strings.calls.chatButton}</span>
-            </button>
-          ) : null}
+          {/* Raise hand (PC bar; inside More on iPhone) */}
+          <button
+            type="button"
+            onClick={handleToggleRaiseHand}
+            aria-label={
+              isLocalHandRaised
+                ? strings.calls.lowerHand
+                : strings.calls.raiseHand
+            }
+            className={`hidden h-[56px] min-w-[56px] items-center justify-center gap-2 rounded-full px-4 text-[15px] font-medium sm:inline-flex ${
+              isLocalHandRaised
+                ? 'bg-[var(--color-cobalt)]'
+                : 'bg-[var(--color-stage-surface)]'
+            }`}
+          >
+            <Hand className="h-5 w-5" />
+            <span className="hidden lg:inline">{strings.calls.raiseHand}</span>
+          </button>
+
+          {/* Chat (PC bar; inside More on iPhone) */}
+          <button
+            type="button"
+            onClick={() => {
+              setChatOpen((prev) => {
+                const next = !prev;
+                if (next) {
+                  setUnreadChatCount(0);
+                  setPeopleOpen(false);
+                }
+                return next;
+              });
+            }}
+            aria-label={strings.calls.chatButton}
+            className={`relative hidden h-[56px] min-w-[56px] items-center justify-center gap-2 rounded-full px-4 text-[15px] font-medium sm:inline-flex ${
+              chatOpen
+                ? 'bg-[var(--color-cobalt)]'
+                : 'bg-[var(--color-stage-surface)]'
+            }`}
+          >
+            <MessageSquare className="h-5 w-5" />
+            <span className="hidden lg:inline">{strings.calls.chatButton}</span>
+            {unreadChatCount > 0 ? (
+              <span className="absolute -top-1 -end-1 flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[var(--color-cobalt)] px-1 text-[11px] font-semibold text-white">
+                {unreadChatCount}
+              </span>
+            ) : null}
+          </button>
+
+          {/* People (PC bar; inside More on iPhone) */}
+          <button
+            type="button"
+            onClick={() => {
+              setPeopleOpen((prev) => {
+                const next = !prev;
+                if (next) setChatOpen(false);
+                return next;
+              });
+            }}
+            aria-label={strings.calls.peopleButton}
+            className={`hidden h-[56px] min-w-[56px] items-center justify-center gap-2 rounded-full px-4 text-[15px] font-medium sm:inline-flex ${
+              peopleOpen
+                ? 'bg-[var(--color-cobalt)]'
+                : 'bg-[var(--color-stage-surface)]'
+            }`}
+          >
+            <Users className="h-5 w-5" />
+            <span className="hidden lg:inline">{strings.calls.peopleButton}</span>
+          </button>
 
           <DropdownMenu.Root>
             <DropdownMenu.Trigger asChild>
@@ -985,11 +1307,47 @@ function ActiveCallStage({
             <DropdownMenu.Portal>
               <DropdownMenu.Content
                 sideOffset={8}
-                className="z-50 min-w-[220px] rounded-[14px] bg-[var(--color-surface)] p-2 text-[var(--color-text)] shadow-xl"
+                className="z-50 min-w-[240px] rounded-[14px] bg-[var(--color-surface)] p-2 text-[var(--color-text)] shadow-xl"
               >
+                {/* Reactions row */}
+                <div className="mb-1 flex items-center justify-around rounded-[10px] bg-[var(--color-surface-subtle)] p-1.5">
+                  {['👍', '👏', '❤️', '😂', '🎉'].map((emoji) => (
+                    <button
+                      key={emoji}
+                      type="button"
+                      onClick={() => handleSendReaction(emoji)}
+                      className="flex h-9 w-9 items-center justify-center rounded-full text-[18px] hover:bg-[var(--color-surface)]"
+                    >
+                      {emoji}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Layout switcher */}
+                <div className="mb-1 grid grid-cols-3 gap-1 rounded-[10px] bg-[var(--color-surface-subtle)] p-1">
+                  {(['auto', 'grid', 'speaker'] as const).map((mode) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      onClick={() => setLayoutMode(mode)}
+                      className={`min-h-[36px] rounded-[8px] text-[12px] font-medium ${
+                        layoutMode === mode
+                          ? 'bg-[var(--color-cobalt)] text-white'
+                          : 'text-[var(--color-text)]'
+                      }`}
+                    >
+                      {mode === 'auto'
+                        ? strings.calls.layoutAuto
+                        : mode === 'grid'
+                          ? strings.calls.layoutGrid
+                          : strings.calls.layoutSpeaker}
+                    </button>
+                  ))}
+                </div>
+
                 <DropdownMenu.Item
                   onSelect={handleToggleRaiseHand}
-                  className="flex min-h-[44px] cursor-pointer items-center gap-2.5 rounded-[10px] px-3 text-[15px] outline-none hover:bg-[var(--color-surface-subtle)]"
+                  className="flex min-h-[44px] cursor-pointer items-center gap-2.5 rounded-[10px] px-3 text-[15px] outline-none hover:bg-[var(--color-surface-subtle)] sm:hidden"
                 >
                   <Hand className="h-4 w-4 text-[var(--color-cobalt)]" />
                   <span>
@@ -997,6 +1355,29 @@ function ActiveCallStage({
                       ? strings.calls.lowerHand
                       : strings.calls.raiseHand}
                   </span>
+                </DropdownMenu.Item>
+
+                <DropdownMenu.Item
+                  onSelect={() => {
+                    setChatOpen((prev) => !prev);
+                    setUnreadChatCount(0);
+                    setPeopleOpen(false);
+                  }}
+                  className="flex min-h-[44px] cursor-pointer items-center gap-2.5 rounded-[10px] px-3 text-[15px] outline-none hover:bg-[var(--color-surface-subtle)] sm:hidden"
+                >
+                  <MessageSquare className="h-4 w-4 text-[var(--color-cobalt)]" />
+                  <span>{strings.calls.chatButton}</span>
+                </DropdownMenu.Item>
+
+                <DropdownMenu.Item
+                  onSelect={() => {
+                    setPeopleOpen((prev) => !prev);
+                    setChatOpen(false);
+                  }}
+                  className="flex min-h-[44px] cursor-pointer items-center gap-2.5 rounded-[10px] px-3 text-[15px] outline-none hover:bg-[var(--color-surface-subtle)] sm:hidden"
+                >
+                  <Users className="h-4 w-4 text-[var(--color-cobalt)]" />
+                  <span>{strings.calls.peopleButton}</span>
                 </DropdownMenu.Item>
 
                 {supportsBlur && isCameraEnabled ? (
@@ -1023,6 +1404,41 @@ function ActiveCallStage({
                     <span className="text-[13px] text-[var(--color-text-muted)]">
                       {videoShareMode ? 'On' : 'Off'}
                     </span>
+                  </DropdownMenu.Item>
+                ) : null}
+
+                {typeof document !== 'undefined' &&
+                document.pictureInPictureEnabled ? (
+                  <DropdownMenu.Item
+                    onSelect={() => {
+                      const video = document.querySelector('video');
+                      if (video && 'requestPictureInPicture' in video) {
+                        void video.requestPictureInPicture().catch(() => {});
+                      }
+                    }}
+                    className="flex min-h-[44px] cursor-pointer items-center gap-2.5 rounded-[10px] px-3 text-[15px] outline-none hover:bg-[var(--color-surface-subtle)]"
+                  >
+                    <PictureInPicture2 className="h-4 w-4 text-[var(--color-cobalt)]" />
+                    <span>{strings.calls.pipLabel}</span>
+                  </DropdownMenu.Item>
+                ) : null}
+
+                {typeof document !== 'undefined' &&
+                document.fullscreenEnabled ? (
+                  <DropdownMenu.Item
+                    onSelect={() => {
+                      if (document.fullscreenElement) {
+                        void document.exitFullscreen().catch(() => {});
+                      } else {
+                        void document.documentElement
+                          .requestFullscreen()
+                          .catch(() => {});
+                      }
+                    }}
+                    className="flex min-h-[44px] cursor-pointer items-center gap-2.5 rounded-[10px] px-3 text-[15px] outline-none hover:bg-[var(--color-surface-subtle)]"
+                  >
+                    <Maximize className="h-4 w-4 text-[var(--color-cobalt)]" />
+                    <span>{strings.calls.fullscreenLabel}</span>
                   </DropdownMenu.Item>
                 ) : null}
 
