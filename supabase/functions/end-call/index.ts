@@ -95,12 +95,31 @@ Deno.serve(async (req: Request) => {
       );
 
       const refreshed = await calls.findOne({ _id: call._id });
+      const isDirectOneToOne = (refreshed?.participants.length ?? 0) <= 2;
       const stillJoined =
         refreshed?.participants.some((p) => p.status === 'joined') ?? false;
-      if (!stillJoined && refreshed && ['ringing', 'active'].includes(refreshed.status)) {
+      if (
+        refreshed &&
+        ['ringing', 'active'].includes(refreshed.status) &&
+        (isDirectOneToOne || !stillJoined)
+      ) {
+        const nextStatus =
+          refreshed.status === 'ringing' && refreshed.startedBy === user.userId
+            ? 'cancelled'
+            : 'ended';
         await calls.updateOne(
           { _id: call._id },
-          { $set: { status: 'ended', endedAt: now } },
+          {
+            $set: {
+              status: nextStatus,
+              endedAt: now,
+              'participants.$[activeP].status': 'left',
+              'participants.$[activeP].leftAt': now,
+            },
+          },
+          {
+            arrayFilters: [{ 'activeP.status': { $in: ['joined', 'ringing'] } }],
+          },
         );
       }
     }

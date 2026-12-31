@@ -361,20 +361,37 @@ function ActiveCallStage({
     }
   };
 
+  const isMeetingCall = call.peerId === 'meeting' || !call.conversationId;
+  const hasRemoteParticipant = participants.some((p) => !p.isLocal);
+  const hasHadRemoteRef = useRef(false);
+  if (hasRemoteParticipant) {
+    hasHadRemoteRef.current = true;
+  }
+
   // If caller is still in 'outgoing' when a remote participant joins, mark call active
   useEffect(() => {
-    if (status === 'outgoing' && participants.some((p) => !p.isLocal)) {
+    if (status === 'outgoing' && hasRemoteParticipant) {
       onReconnected();
     }
-  }, [onReconnected, participants, status]);
+  }, [hasRemoteParticipant, onReconnected, status]);
 
+  // For 1-to-1 calls, start the timer only after both sides have joined
   useEffect(() => {
     if (status !== 'active') return;
+    if (!isMeetingCall && !hasRemoteParticipant) return;
     const id = window.setInterval(() => {
       setElapsedSec((prev) => prev + 1);
     }, 1000);
     return () => window.clearInterval(id);
-  }, [status]);
+  }, [hasRemoteParticipant, isMeetingCall, status]);
+
+  // For 1-to-1 calls, if the other side leaves after joining, end for this side too
+  useEffect(() => {
+    if (isMeetingCall) return;
+    if (hasHadRemoteRef.current && !hasRemoteParticipant && status === 'active') {
+      onEnd();
+    }
+  }, [hasRemoteParticipant, isMeetingCall, onEnd, status]);
 
   useEffect(() => {
     if (devices.audioOutputId && supportsAudioOutputSwitch) {
@@ -767,7 +784,10 @@ function ActiveCallStage({
     onMinimiseChange,
   ]);
 
-  const durationText = `${String(Math.floor(elapsedSec / 60)).padStart(2, '0')}:${String(elapsedSec % 60).padStart(2, '0')}`;
+  const durationText =
+    !isMeetingCall && !hasRemoteParticipant
+      ? strings.calls.calling
+      : `${String(Math.floor(elapsedSec / 60)).padStart(2, '0')}:${String(elapsedSec % 60).padStart(2, '0')}`;
   const remoteParticipants = participants.filter((p) => !p.isLocal);
   const localCameraTrack = cameraTracks.find((t) => t.participant.isLocal);
   const effectiveLayout = resolveEffectiveLayout(
