@@ -693,14 +693,14 @@ export function ConversationView({
             value={draft}
             onChange={(e) => handleDraftChange(e.target.value)}
             placeholder={strings.chat.messagePlaceholder}
-            className="min-h-[44px] flex-1 rounded-full bg-[var(--color-surface-subtle)] px-4 py-2 text-[16px] text-[var(--color-text)] placeholder:text-[var(--color-text-muted)] focus-visible:outline-2 focus-visible:outline-[var(--color-cobalt)]"
+            className="min-h-[44px] min-w-0 flex-1 rounded-full bg-[var(--color-surface-subtle)] px-4 py-2 text-[16px] text-[var(--color-text)] placeholder:text-[var(--color-text-muted)] focus-visible:outline-2 focus-visible:outline-[var(--color-cobalt)]"
           />
 
           <Button
             type="submit"
             aria-label={strings.chat.send}
             disabled={!draft.trim()}
-            className="h-11 w-11 rounded-full p-0"
+            className="h-11 w-11 shrink-0 rounded-full p-0"
           >
             <Send className="h-5 w-5" />
           </Button>
