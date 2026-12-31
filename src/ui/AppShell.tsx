@@ -6,12 +6,12 @@ import {
   getConversationDisplay,
   type ConversationSummary,
 } from '../core/chatTypes';
+import { readSavedNavState, writeSavedActiveTab, writeSavedConversationId } from '../core/queryPersistence';
 import {
-  readSavedNavState,
-  writeSavedActiveTab,
-  writeSavedConversationId,
-} from '../core/queryPersistence';
-import { getPublicConfig, invokeAuthedApi } from '../features/auth/supabase';
+  getPublicConfig,
+  getSupabaseClient,
+  invokeAuthedApi,
+} from '../features/auth/supabase';
 import type { UserProfile } from '../features/auth/useAuth';
 import { useCallStore, type SelectedDevices } from '../features/calls/callStore';
 import {
@@ -78,6 +78,11 @@ export function AppShell({ profile }: AppShellProps) {
   );
   const [startingCall, setStartingCall] = useState(false);
   const [startCallError, setStartCallError] = useState<string | null>(null);
+  const [isDesktop, setIsDesktop] = useState(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(min-width: 1024px)').matches
+      : true,
+  );
   const lastHiddenAtRef = useRef<number | null>(null);
 
   const setActiveTab = (tab: NavTab) => {
@@ -125,12 +130,40 @@ export function AppShell({ profile }: AppShellProps) {
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
     document.addEventListener('visibilitychange', onVisibility);
+
+    const mq =
+      typeof window.matchMedia === 'function'
+        ? window.matchMedia('(min-width: 1024px)')
+        : null;
+    const onMqChange = (e: MediaQueryListEvent) => setIsDesktop(e.matches);
+    mq?.addEventListener('change', onMqChange);
+
     return () => {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
       document.removeEventListener('visibilitychange', onVisibility);
+      mq?.removeEventListener('change', onMqChange);
     };
   }, [queryClient]);
+
+  // Subscribe to user-level inbox broadcasts so incoming messages update immediately
+  useEffect(() => {
+    const client = getSupabaseClient();
+    if (!client) return;
+    const channel = client.channel(`user-inbox:${profile.id}`);
+    channel
+      .on('broadcast', { event: 'new_message' }, ({ payload }) => {
+        void queryClient.invalidateQueries({ queryKey: ['conversations'] });
+        window.dispatchEvent(
+          new CustomEvent('meety:new-message', { detail: payload }),
+        );
+      })
+      .subscribe();
+
+    return () => {
+      void client.removeChannel(channel);
+    };
+  }, [profile.id, queryClient]);
 
   const conversationsQuery = useQuery<{ conversations: ConversationSummary[] }>(
     {
@@ -426,8 +459,9 @@ export function AppShell({ profile }: AppShellProps) {
         </div>
       ) : null}
 
-      <div className="hidden min-h-0 flex-1 lg:grid lg:grid-cols-[320px_1fr_280px]">
-        <aside className="flex min-h-0 flex-col bg-[var(--color-surface)] p-4">
+      {isDesktop ? (
+        <div className="grid min-h-0 flex-1 grid-cols-[320px_1fr_280px]">
+          <aside className="flex min-h-0 flex-col bg-[var(--color-surface)] p-4">
           <div className="flex items-center justify-between pb-4">
             <BrandLogo variant="wordmark" />
             <Avatar
@@ -525,53 +559,56 @@ export function AppShell({ profile }: AppShellProps) {
           )}
         </aside>
       </div>
+      ) : (
+        <>
+          <main className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+            {!activeConversation || activeTab !== 'chats' ? (
+              <header className="flex items-center justify-between bg-[var(--color-surface)] px-4 py-3">
+                <BrandLogo variant="wordmark" />
+                <Avatar
+                  src={profile.avatar_url}
+                  name={profile.display_name || profile.username || '?'}
+                  size="sm"
+                  online
+                />
+              </header>
+            ) : null}
+            <div className="min-h-0 flex-1">
+              <Suspense fallback={null}>{renderMobileContent()}</Suspense>
+            </div>
+          </main>
 
-      <main className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:hidden">
-        {!activeConversation || activeTab !== 'chats' ? (
-          <header className="flex items-center justify-between bg-[var(--color-surface)] px-4 py-3">
-            <BrandLogo variant="wordmark" />
-            <Avatar
-              src={profile.avatar_url}
-              name={profile.display_name || profile.username || '?'}
-              size="sm"
-              online
-            />
-          </header>
-        ) : null}
-        <div className="min-h-0 flex-1">
-          <Suspense fallback={null}>{renderMobileContent()}</Suspense>
-        </div>
-      </main>
-
-      {!activeConversation || activeTab !== 'chats' ? (
-        <nav
-          aria-label="Bottom navigation"
-          className="grid grid-cols-4 bg-[var(--color-surface)] px-2 pt-1 lg:hidden"
-          style={{
-            paddingBottom: 'max(8px, env(safe-area-inset-bottom))',
-          }}
-        >
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const active = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setActiveTab(item.id)}
-                className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 rounded-[14px] py-1.5 text-[13px] font-medium ${
-                  active
-                    ? 'text-[var(--color-cobalt)]'
-                    : 'text-[var(--color-text-muted)]'
-                }`}
-              >
-                <Icon className="h-5 w-5" aria-hidden="true" />
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
-        </nav>
-      ) : null}
+          {!activeConversation || activeTab !== 'chats' ? (
+            <nav
+              aria-label="Bottom navigation"
+              className="grid grid-cols-4 bg-[var(--color-surface)] px-2 pt-1"
+              style={{
+                paddingBottom: 'max(8px, env(safe-area-inset-bottom))',
+              }}
+            >
+              {navItems.map((item) => {
+                const Icon = item.icon;
+                const active = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setActiveTab(item.id)}
+                    className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 rounded-[14px] py-1.5 text-[13px] font-medium ${
+                      active
+                        ? 'text-[var(--color-cobalt)]'
+                        : 'text-[var(--color-text-muted)]'
+                    }`}
+                  >
+                    <Icon className="h-5 w-5" aria-hidden="true" />
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+            </nav>
+          ) : null}
+        </>
+      )}
 
       <Suspense fallback={null}>
         <PreCallCheckModal

@@ -190,7 +190,22 @@ export function ConversationView({
       })
       .subscribe();
 
+    const onInboxMessage = (e: Event) => {
+      const incoming = (e as CustomEvent<ChatMessage>).detail;
+      if (!incoming || incoming.conversationId !== conversation.id) return;
+      setServerMessages((prev) => {
+        if (prev.some((m) => m.id === incoming.id)) return prev;
+        return [...prev, incoming];
+      });
+      void invokeAuthedApi('chat-api', {
+        action: 'markRead',
+        conversationId: conversation.id,
+      });
+    };
+    window.addEventListener('meety:new-message', onInboxMessage);
+
     return () => {
+      window.removeEventListener('meety:new-message', onInboxMessage);
       channelRef.current = null;
       void client.removeChannel(channel);
     };
@@ -225,13 +240,23 @@ export function ConversationView({
             payload: res.message,
           });
         }
+
+        if (client) {
+          for (const member of conversation.members) {
+            if (member.id === currentUserId) continue;
+            const inbox = client.channel(`user-inbox:${member.id}`);
+            void inbox
+              .httpSend('new_message', res.message)
+              .finally(() => void client.removeChannel(inbox));
+          }
+        }
       } catch (err) {
         const msg =
           err instanceof Error ? err.message : strings.chat.failedToSend;
         setOutbox((prev) => markOutboxFailed(prev, item.clientId!, msg));
       }
     },
-    [queryClient],
+    [client, conversation.members, currentUserId, queryClient],
   );
 
   // Auto-retry failed outbox items when returning online
