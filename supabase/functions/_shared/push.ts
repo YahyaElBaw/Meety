@@ -72,6 +72,10 @@ export async function sendWebPushToUser(
             keys: { p256dh: sub.p256dh, auth: sub.auth },
           },
           JSON.stringify(payload),
+          {
+            TTL: 900, // 15 minutes
+            urgency: 'high',
+          },
         );
         sent += 1;
       } catch (err: unknown) {

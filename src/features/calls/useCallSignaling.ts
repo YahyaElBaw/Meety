@@ -50,6 +50,26 @@ export function useCallSignaling(userId: string | null) {
           peerName: data.callerName,
           peerAvatarUrl: data.callerAvatarUrl,
         });
+
+        if (
+          typeof Notification !== 'undefined' &&
+          Notification.permission === 'granted' &&
+          document.hidden
+        ) {
+          const n = new Notification(data.callerName, {
+            body:
+              data.callType === 'video'
+                ? 'Incoming video call'
+                : 'Incoming audio call',
+            icon: '/app-icon.jpeg',
+            tag: `call-${data.callId}`,
+            requireInteraction: true,
+          });
+          n.onclick = () => {
+            window.focus();
+            n.close();
+          };
+        }
       })
       .on('broadcast', { event: 'call_answered' }, ({ payload }) => {
         const data = payload as {

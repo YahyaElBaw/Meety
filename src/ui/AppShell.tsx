@@ -4,8 +4,10 @@ import { MessageSquare, Settings, Users, Video } from 'lucide-react';
 import type { CallType } from '../core/callStateMachine';
 import {
   getConversationDisplay,
+  type ChatMessage,
   type ConversationSummary,
 } from '../core/chatTypes';
+import { playNotificationChime } from '../core/notificationSound';
 import { readSavedNavState, writeSavedActiveTab, writeSavedConversationId } from '../core/queryPersistence';
 import {
   getPublicConfig,
@@ -82,6 +84,15 @@ export function AppShell({ profile }: AppShellProps) {
   );
   const [startingCall, setStartingCall] = useState(false);
   const [startCallError, setStartCallError] = useState<string | null>(null);
+  const [messageToast, setMessageToast] = useState<{
+    conversationId: string;
+    senderName: string;
+    body: string;
+  } | null>(null);
+  const activeTabRef = useRef<NavTab>(initialNav.current.activeTab);
+  const selectedConvRef = useRef<string | null>(
+    initialNav.current.selectedConversationId,
+  );
   const [isDesktop, setIsDesktop] = useState(() =>
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
       ? window.matchMedia('(min-width: 1024px)').matches
@@ -90,11 +101,13 @@ export function AppShell({ profile }: AppShellProps) {
   const lastHiddenAtRef = useRef<number | null>(null);
 
   const setActiveTab = (tab: NavTab) => {
+    activeTabRef.current = tab;
     setActiveTabState(tab);
     writeSavedActiveTab(tab);
   };
 
   const setSelectedConversationId = (id: string | null) => {
+    selectedConvRef.current = id;
     setSelectedConversationIdState(id);
     writeSavedConversationId(id);
   };
@@ -157,10 +170,61 @@ export function AppShell({ profile }: AppShellProps) {
     const channel = client.channel(`user-inbox:${profile.id}`);
     channel
       .on('broadcast', { event: 'new_message' }, ({ payload }) => {
+        const incoming = payload as ChatMessage | undefined;
         void queryClient.invalidateQueries({ queryKey: ['conversations'] });
         window.dispatchEvent(
           new CustomEvent('meety:new-message', { detail: payload }),
         );
+
+        if (incoming && incoming.senderId !== profile.id) {
+          const viewingThisChat =
+            !document.hidden &&
+            activeTabRef.current === 'chats' &&
+            selectedConvRef.current === incoming.conversationId;
+
+          if (!viewingThisChat) {
+            playNotificationChime();
+            const cachedConvs =
+              queryClient.getQueryData<{ conversations: ConversationSummary[] }>(
+                ['conversations'],
+              )?.conversations ?? [];
+            const conv = cachedConvs.find(
+              (c) => c.id === incoming.conversationId,
+            );
+            const senderName =
+              conv?.members.find((m) => m.id === incoming.senderId)
+                ?.displayName || 'New message';
+            const preview = incoming.body || 'Sent an attachment';
+            setMessageToast({
+              conversationId: incoming.conversationId,
+              senderName,
+              body: preview,
+            });
+            window.setTimeout(() => {
+              setMessageToast((prev) =>
+                prev?.conversationId === incoming.conversationId ? null : prev,
+              );
+            }, 5000);
+
+            if (
+              typeof Notification !== 'undefined' &&
+              Notification.permission === 'granted' &&
+              document.hidden
+            ) {
+              const n = new Notification(senderName, {
+                body: preview,
+                icon: '/app-icon.jpeg',
+                tag: `chat-${incoming.conversationId}`,
+              });
+              n.onclick = () => {
+                window.focus();
+                setSelectedConversationId(incoming.conversationId);
+                setActiveTab('chats');
+                n.close();
+              };
+            }
+          }
+        }
       })
       .subscribe();
 
@@ -433,6 +497,38 @@ export function AppShell({ profile }: AppShellProps) {
         paddingInlineEnd: 'env(safe-area-inset-right)',
       }}
     >
+      {messageToast ? (
+        <div
+          role="status"
+          className="fixed right-4 top-4 z-50 flex max-w-sm items-center gap-3 rounded-[14px] border border-[var(--color-welcome-line,rgba(255,255,255,0.12))] bg-[var(--color-surface)] p-3.5 text-[var(--color-text)] shadow-lg"
+        >
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedConversationId(messageToast.conversationId);
+              setActiveTab('chats');
+              setMessageToast(null);
+            }}
+            className="min-w-0 flex-1 cursor-pointer text-start"
+          >
+            <p className="truncate text-[14px] font-semibold">
+              {messageToast.senderName}
+            </p>
+            <p className="truncate text-[13px] text-[var(--color-text-muted)]">
+              {messageToast.body}
+            </p>
+          </button>
+          <button
+            type="button"
+            onClick={() => setMessageToast(null)}
+            aria-label="Dismiss notification"
+            className="min-h-[36px] shrink-0 cursor-pointer rounded-[8px] px-2 text-[12px] text-[var(--color-text-muted)] hover:bg-[var(--color-surface-subtle)]"
+          >
+            Dismiss
+          </button>
+        </div>
+      ) : null}
+
       {updateReady && callState.status === 'idle' ? (
         <div
           role="status"
