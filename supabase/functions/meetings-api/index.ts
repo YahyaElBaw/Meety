@@ -3,6 +3,7 @@ import { AuthError, requireUser } from '../_shared/auth.ts';
 import { broadcastToUser, issueLivekitToken } from '../_shared/callHelpers.ts';
 import { corsHeaders, isOriginAllowed, jsonResponse } from '../_shared/cors.ts';
 import { getMongoDb } from '../_shared/mongo.ts';
+import { sendWebPushToUser } from '../_shared/push.ts';
 
 export const DEFAULT_MAX_PARTICIPANTS = 12;
 
@@ -14,6 +15,8 @@ export interface MeetingDoc {
   description?: string | null;
   roomName: string;
   hostId: string;
+  invitedUserIds?: string[];
+  reminderSent?: boolean;
   startsAt?: string | null;
   endsAt?: string | null;
   timeZone?: string | null;
@@ -54,12 +57,30 @@ const Schema = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('create'),
     title: z.string().trim().min(1).max(80),
+    description: z.string().trim().max(500).optional(),
     lobbyEnabled: z.boolean().default(true),
     startsAt: z.string().optional(),
     endsAt: z.string().optional(),
     timeZone: z.string().max(64).optional(),
+    invitedUserIds: z.array(z.string().uuid()).max(20).optional(),
     instant: z.boolean().optional(),
   }),
+  z.object({
+    action: z.literal('update'),
+    meetingId: z.string().uuid(),
+    title: z.string().trim().min(1).max(80),
+    description: z.string().trim().max(500).optional(),
+    lobbyEnabled: z.boolean().optional(),
+    startsAt: z.string().optional(),
+    endsAt: z.string().optional(),
+    timeZone: z.string().max(64).optional(),
+    invitedUserIds: z.array(z.string().uuid()).max(20).optional(),
+  }),
+  z.object({
+    action: z.literal('cancel'),
+    meetingId: z.string().uuid(),
+  }),
+  z.object({ action: z.literal('sendReminders') }),
   z.object({ action: z.literal('list') }),
   z.object({
     action: z.literal('joinAsHost'),
@@ -105,13 +126,22 @@ Deno.serve(async (req: Request) => {
       const code = generateMeetingCode();
       const id = crypto.randomUUID();
       const isInstant = parsed.data.instant ?? !parsed.data.startsAt;
+      const invitedUserIds = Array.from(
+        new Set(
+          (parsed.data.invitedUserIds ?? []).filter((uid) => uid !== user.userId),
+        ),
+      );
+
       const doc: MeetingDoc = {
         _id: id,
         code,
         slug: code,
         title: parsed.data.title,
+        description: parsed.data.description ?? null,
         roomName: `meet-${id}`,
         hostId: user.userId,
+        invitedUserIds,
+        reminderSent: false,
         startsAt: parsed.data.startsAt ?? now,
         endsAt: parsed.data.endsAt ?? null,
         timeZone: parsed.data.timeZone ?? 'UTC',
@@ -124,6 +154,21 @@ Deno.serve(async (req: Request) => {
         createdAt: now,
       };
       await meetings.insertOne(doc);
+
+      if (!isInstant && invitedUserIds.length > 0) {
+        await Promise.all(
+          invitedUserIds.map((uid) =>
+            sendWebPushToUser(db, uid, {
+              title: `Meeting invite: ${doc.title}`,
+              body: doc.startsAt
+                ? `Starts at ${new Date(doc.startsAt).toUTCString()}`
+                : 'You are invited to a meeting',
+              url: `/m/${doc.code}`,
+              tag: `meeting-invite-${doc._id}`,
+            }),
+          ),
+        );
+      }
 
       if (isInstant) {
         const profile = await db
@@ -141,9 +186,110 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ meeting: doc }, 200, origin);
     }
 
+    if (parsed.data.action === 'update') {
+      const existing = await meetings.findOne({
+        _id: parsed.data.meetingId,
+        hostId: user.userId,
+      });
+      if (!existing) {
+        return jsonResponse({ error: 'Meeting not found.' }, 404, origin);
+      }
+      const nextInvited = parsed.data.invitedUserIds
+        ? Array.from(
+            new Set(parsed.data.invitedUserIds.filter((uid) => uid !== user.userId)),
+          )
+        : existing.invitedUserIds ?? [];
+
+      await meetings.updateOne(
+        { _id: existing._id },
+        {
+          $set: {
+            title: parsed.data.title,
+            description: parsed.data.description ?? existing.description ?? null,
+            lobbyEnabled: parsed.data.lobbyEnabled ?? existing.lobbyEnabled,
+            startsAt: parsed.data.startsAt ?? existing.startsAt,
+            endsAt: parsed.data.endsAt ?? existing.endsAt,
+            timeZone: parsed.data.timeZone ?? existing.timeZone,
+            invitedUserIds: nextInvited,
+            reminderSent: false,
+          },
+        },
+      );
+
+      await Promise.all(
+        nextInvited.map((uid) =>
+          sendWebPushToUser(db, uid, {
+            title: `Meeting updated: ${parsed.data.title}`,
+            body: 'Check the updated time in Meety',
+            url: `/m/${existing.code}`,
+            tag: `meeting-update-${existing._id}`,
+          }),
+        ),
+      );
+
+      return jsonResponse({ ok: true }, 200, origin);
+    }
+
+    if (parsed.data.action === 'cancel') {
+      const existing = await meetings.findOne({
+        _id: parsed.data.meetingId,
+        hostId: user.userId,
+      });
+      if (!existing) {
+        return jsonResponse({ error: 'Meeting not found.' }, 404, origin);
+      }
+      await meetings.updateOne(
+        { _id: existing._id },
+        { $set: { status: 'cancelled', endedAt: now } },
+      );
+
+      await Promise.all(
+        (existing.invitedUserIds ?? []).map((uid) =>
+          sendWebPushToUser(db, uid, {
+            title: `Meeting cancelled: ${existing.title}`,
+            body: 'The host cancelled this scheduled meeting.',
+            url: '/',
+            tag: `meeting-cancel-${existing._id}`,
+          }),
+        ),
+      );
+
+      return jsonResponse({ ok: true }, 200, origin);
+    }
+
+    if (parsed.data.action === 'sendReminders') {
+      const tenMinFromNow = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+      const due = await meetings
+        .find({
+          status: 'scheduled',
+          reminderSent: { $ne: true },
+          startsAt: { $gt: now, $lte: tenMinFromNow },
+          $or: [{ hostId: user.userId }, { invitedUserIds: user.userId }],
+        })
+        .toArray();
+
+      for (const m of due) {
+        await meetings.updateOne({ _id: m._id }, { $set: { reminderSent: true } });
+        const targets = [m.hostId, ...(m.invitedUserIds ?? [])];
+        await Promise.all(
+          targets.map((uid) =>
+            sendWebPushToUser(db, uid, {
+              title: `Starting soon: ${m.title}`,
+              body: 'Your meeting starts in 10 minutes.',
+              url: `/m/${m.code}`,
+              tag: `meeting-reminder-${m._id}`,
+            }),
+          ),
+        );
+      }
+      return jsonResponse({ count: due.length }, 200, origin);
+    }
+
     if (parsed.data.action === 'list') {
       const all = await meetings
-        .find({ hostId: user.userId })
+        .find({
+          $or: [{ hostId: user.userId }, { invitedUserIds: user.userId }],
+        })
         .sort({ createdAt: -1 })
         .limit(40)
         .toArray();

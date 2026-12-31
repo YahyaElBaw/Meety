@@ -1,9 +1,22 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Calendar, Copy, Plus, RotateCcw, Video } from 'lucide-react';
+import {
+  Calendar,
+  Copy,
+  Download,
+  Pencil,
+  Plus,
+  RotateCcw,
+  Trash2,
+  Video,
+} from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { normalizeMeetingCodeInput } from '../../core/meetings/meetingCode';
+import {
+  buildIcsContent,
+  formatMeetingTimeForZone,
+} from '../../core/meetings/scheduling';
 import { strings } from '../../strings/en';
 import { Button } from '../../ui/Button';
 import { Card } from '../../ui/Card';
@@ -11,15 +24,16 @@ import { EmptyState } from '../../ui/EmptyState';
 import { Skeleton } from '../../ui/Skeleton';
 import { invokeAuthedApi } from '../auth/supabase';
 import { CallsHistoryView } from '../calls/CallsHistoryView';
+import {
+  ScheduleMeetingModal,
+  type EditableMeeting,
+} from './ScheduleMeetingModal';
 
-interface MeetingItem {
-  _id: string;
-  code?: string;
-  slug: string;
-  title: string;
+interface MeetingItem extends EditableMeeting {
   roomName: string;
-  startsAt?: string | null;
+  hostId?: string;
   status?: string;
+  endedAt?: string | null;
 }
 
 interface WaitingGuest {
@@ -51,13 +65,16 @@ export function MeetHomeView({
 }: MeetHomeViewProps) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const viewerTz =
+    Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 
   const [codeInput, setCodeInput] = useState('');
   const [codeError, setCodeError] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [scheduleOpen, setScheduleOpen] = useState(false);
-  const [scheduleTitle, setScheduleTitle] = useState('');
-  const [scheduleStart, setScheduleStart] = useState('');
+  const [editingMeeting, setEditingMeeting] = useState<EditableMeeting | null>(
+    null,
+  );
 
   const meetingsQuery = useQuery<{
     today: MeetingItem[];
@@ -69,6 +86,16 @@ export function MeetHomeView({
     queryFn: () => invokeAuthedApi('meetings-api', { action: 'list' }),
     refetchInterval: 5000,
   });
+
+  // Trigger 10-minute meeting reminders while active
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      void invokeAuthedApi('meetings-api', { action: 'sendReminders' }).catch(
+        () => {},
+      );
+    }, 60_000);
+    return () => window.clearInterval(id);
+  }, []);
 
   const startInstantMutation = useMutation({
     mutationFn: () =>
@@ -94,24 +121,6 @@ export function MeetHomeView({
     },
   });
 
-  const scheduleMutation = useMutation({
-    mutationFn: (params: { title: string; startsAt: string }) =>
-      invokeAuthedApi('meetings-api', {
-        action: 'create',
-        title: params.title,
-        startsAt: params.startsAt,
-        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-        lobbyEnabled: true,
-        instant: false,
-      }),
-    onSuccess: () => {
-      setScheduleOpen(false);
-      setScheduleTitle('');
-      setScheduleStart('');
-      void queryClient.invalidateQueries({ queryKey: ['meetings'] });
-    },
-  });
-
   const joinAsHostMutation = useMutation({
     mutationFn: (meetingId: string) =>
       invokeAuthedApi<{
@@ -127,6 +136,14 @@ export function MeetHomeView({
         token: res.token,
         url: res.url,
       });
+    },
+  });
+
+  const cancelMutation = useMutation({
+    mutationFn: (meetingId: string) =>
+      invokeAuthedApi('meetings-api', { action: 'cancel', meetingId }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['meetings'] });
     },
   });
 
@@ -161,13 +178,26 @@ export function MeetHomeView({
     }
   };
 
-  const handleScheduleSubmit = (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    if (!scheduleTitle.trim() || !scheduleStart) return;
-    scheduleMutation.mutate({
-      title: scheduleTitle.trim(),
-      startsAt: new Date(scheduleStart).toISOString(),
+  const handleDownloadIcs = (m: MeetingItem) => {
+    const code = m.code ?? m.slug;
+    const startUtc = m.startsAt ?? new Date().toISOString();
+    const endUtc =
+      m.endsAt ??
+      new Date(new Date(startUtc).getTime() + 30 * 60_000).toISOString();
+    const ics = buildIcsContent({
+      uid: m._id,
+      title: m.title,
+      description: m.description,
+      startsAtUtc: startUtc,
+      endsAtUtc: endUtc,
+      url: `${window.location.origin}/m/${code}`,
     });
+    const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `${code}.ics`;
+    a.click();
+    URL.revokeObjectURL(a.href);
   };
 
   const today = meetingsQuery.data?.today ?? [];
@@ -206,7 +236,10 @@ export function MeetHomeView({
                 <span>{strings.meetings.startNow}</span>
               </DropdownMenu.Item>
               <DropdownMenu.Item
-                onSelect={() => setScheduleOpen((v) => !v)}
+                onSelect={() => {
+                  setEditingMeeting(null);
+                  setScheduleOpen(true);
+                }}
                 className="flex min-h-[44px] cursor-pointer items-center gap-2.5 rounded-[10px] px-3 text-[15px] font-medium outline-none hover:bg-[var(--color-surface-subtle)]"
               >
                 <Calendar className="h-4 w-4 text-[var(--color-cobalt)]" />
@@ -241,43 +274,6 @@ export function MeetHomeView({
           </p>
         ) : null}
       </Card>
-
-      {scheduleOpen ? (
-        <Card>
-          <form onSubmit={handleScheduleSubmit} className="flex flex-col gap-3">
-            <h2 className="text-[16px] font-semibold">
-              {strings.meetings.scheduleOption}
-            </h2>
-            <input
-              type="text"
-              required
-              value={scheduleTitle}
-              onChange={(e) => setScheduleTitle(e.target.value)}
-              placeholder={strings.meetings.createPlaceholder}
-              className="min-h-[44px] rounded-[14px] bg-[var(--color-surface-subtle)] px-3.5 py-2 text-[16px]"
-            />
-            <input
-              type="datetime-local"
-              required
-              value={scheduleStart}
-              onChange={(e) => setScheduleStart(e.target.value)}
-              className="min-h-[44px] rounded-[14px] bg-[var(--color-surface-subtle)] px-3.5 py-2 text-[16px]"
-            />
-            <div className="flex justify-end gap-2">
-              <Button
-                type="button"
-                variant="secondary"
-                onClick={() => setScheduleOpen(false)}
-              >
-                {strings.common.cancel}
-              </Button>
-              <Button type="submit" disabled={scheduleMutation.isPending}>
-                {strings.common.save}
-              </Button>
-            </div>
-          </form>
-        </Card>
-      ) : null}
 
       {waitingGuests.length > 0 ? (
         <Card className="flex flex-col gap-3">
@@ -337,9 +333,23 @@ export function MeetHomeView({
             <MeetingSection
               title={strings.meetings.todayTitle}
               items={today}
+              viewerTz={viewerTz}
+              currentUserId={currentUserId}
               copiedId={copiedId}
               onCopy={(m) => void handleCopy(m)}
-              onStart={(id) => joinAsHostMutation.mutate(id)}
+              onDownloadIcs={handleDownloadIcs}
+              onEdit={(m) => {
+                setEditingMeeting(m);
+                setScheduleOpen(true);
+              }}
+              onCancel={(id) => cancelMutation.mutate(id)}
+              onStart={(m) => {
+                if (m.hostId === currentUserId) {
+                  joinAsHostMutation.mutate(m._id);
+                } else {
+                  navigate(`/m/${m.code ?? m.slug}`);
+                }
+              }}
             />
           ) : null}
 
@@ -347,9 +357,23 @@ export function MeetHomeView({
             <MeetingSection
               title={strings.meetings.upcomingTitle}
               items={upcoming}
+              viewerTz={viewerTz}
+              currentUserId={currentUserId}
               copiedId={copiedId}
               onCopy={(m) => void handleCopy(m)}
-              onStart={(id) => joinAsHostMutation.mutate(id)}
+              onDownloadIcs={handleDownloadIcs}
+              onEdit={(m) => {
+                setEditingMeeting(m);
+                setScheduleOpen(true);
+              }}
+              onCancel={(id) => cancelMutation.mutate(id)}
+              onStart={(m) => {
+                if (m.hostId === currentUserId) {
+                  joinAsHostMutation.mutate(m._id);
+                } else {
+                  navigate(`/m/${m.code ?? m.slug}`);
+                }
+              }}
             />
           ) : null}
 
@@ -363,9 +387,14 @@ export function MeetHomeView({
                   key={m._id}
                   className="flex items-center justify-between gap-2 rounded-[14px] px-2 py-2 hover:bg-[var(--color-surface-subtle)]"
                 >
-                  <span className="truncate text-[15px] font-medium">
-                    {m.title}
-                  </span>
+                  <div className="min-w-0">
+                    <p className="truncate text-[15px] font-medium">{m.title}</p>
+                    {m.status === 'cancelled' ? (
+                      <p className="text-[12px] text-[var(--color-red)]">
+                        {strings.calls.cancelledLabel}
+                      </p>
+                    ) : null}
+                  </div>
                   <Button
                     type="button"
                     variant="secondary"
@@ -382,6 +411,16 @@ export function MeetHomeView({
       )}
 
       <CallsHistoryView currentUserId={currentUserId} onCallBack={onCallBack} />
+
+      <ScheduleMeetingModal
+        key={editingMeeting?._id ?? 'new'}
+        open={scheduleOpen}
+        editingMeeting={editingMeeting}
+        onClose={() => {
+          setScheduleOpen(false);
+          setEditingMeeting(null);
+        }}
+      />
     </div>
   );
 }
@@ -389,15 +428,25 @@ export function MeetHomeView({
 function MeetingSection({
   title,
   items,
+  viewerTz,
+  currentUserId,
   copiedId,
   onCopy,
+  onDownloadIcs,
+  onEdit,
+  onCancel,
   onStart,
 }: {
   title: string;
   items: MeetingItem[];
+  viewerTz: string;
+  currentUserId: string;
   copiedId: string | null;
   onCopy: (item: MeetingItem) => void;
-  onStart: (meetingId: string) => void;
+  onDownloadIcs: (item: MeetingItem) => void;
+  onEdit: (item: MeetingItem) => void;
+  onCancel: (meetingId: string) => void;
+  onStart: (item: MeetingItem) => void;
 }) {
   return (
     <Card className="flex flex-col gap-2">
@@ -407,6 +456,7 @@ function MeetingSection({
         const startMs = m.startsAt ? new Date(m.startsAt).getTime() : 0;
         const isSoon =
           startMs > 0 && startMs - Date.now() <= 10 * 60 * 1000;
+        const isHost = !m.hostId || m.hostId === currentUserId;
 
         return (
           <div
@@ -418,17 +468,19 @@ function MeetingSection({
               <p className="text-[12px] text-[var(--color-text-muted)]">
                 {code}
                 {m.startsAt
-                  ? ` · ${new Date(m.startsAt).toLocaleTimeString([], {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    })}`
+                  ? ` · ${formatMeetingTimeForZone(m.startsAt, viewerTz)}`
                   : ''}
               </p>
             </div>
-            <div className="flex gap-2">
-              <Button type="button" variant="secondary" onClick={() => onCopy(m)}>
+            <div className="flex flex-wrap gap-1.5">
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => onCopy(m)}
+                aria-label={strings.meetings.copyLink}
+              >
                 <Copy className="h-4 w-4" aria-hidden="true" />
-                <span>
+                <span className="hidden sm:inline">
                   {copiedId === m._id
                     ? strings.meetings.linkCopied
                     : strings.meetings.copyLink}
@@ -436,11 +488,43 @@ function MeetingSection({
               </Button>
               <Button
                 type="button"
+                variant="secondary"
+                onClick={() => onDownloadIcs(m)}
+                aria-label="Download .ics"
+              >
+                <Download className="h-4 w-4" aria-hidden="true" />
+              </Button>
+              {isHost ? (
+                <>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={() => onEdit(m)}
+                    aria-label="Edit meeting"
+                  >
+                    <Pencil className="h-4 w-4" aria-hidden="true" />
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={() => onCancel(m._id)}
+                    aria-label="Cancel meeting"
+                  >
+                    <Trash2 className="h-4 w-4 text-[var(--color-red)]" aria-hidden="true" />
+                  </Button>
+                </>
+              ) : null}
+              <Button
+                type="button"
                 variant={isSoon ? 'primary' : 'secondary'}
-                onClick={() => onStart(m._id)}
+                onClick={() => onStart(m)}
               >
                 <Video className="h-4 w-4" aria-hidden="true" />
-                <span>{strings.meetings.joinHost}</span>
+                <span>
+                  {isHost
+                    ? strings.meetings.joinHost
+                    : strings.meetings.joinButton}
+                </span>
               </Button>
             </div>
           </div>
