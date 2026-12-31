@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import {
   LiveKitRoom,
   RoomAudioRenderer,
@@ -10,29 +11,42 @@ import {
   useTracks,
 } from '@livekit/components-react';
 import {
+  BackgroundBlur,
+  supportsBackgroundProcessors,
+} from '@livekit/track-processors';
+import {
   ConnectionQuality,
   ConnectionState,
+  LocalVideoTrack,
   RoomEvent,
   Track,
   type Participant,
 } from 'livekit-client';
 import {
+  Hand,
   Maximize2,
+  MessageSquare,
   Mic,
   MicOff,
   Minimize2,
   Monitor,
   MonitorOff,
+  MoreHorizontal,
   PhoneOff,
+  Sparkles,
   Video,
   VideoOff,
   Volume2,
+  X,
 } from 'lucide-react';
 import { motion } from 'motion/react';
+import { getGroupGridClass } from '../../core/callLayout';
 import type { ActiveCallInfo } from '../../core/callStateMachine';
+import type { ConversationSummary } from '../../core/chatTypes';
 import { buildRoomOptions, buildScreenShareOptions } from '../../core/mediaConfig';
 import { strings } from '../../strings/en';
 import { Avatar } from '../../ui/Avatar';
+import { ConversationView } from '../chat/ConversationView';
 import type { SelectedDevices } from './callStore';
 import { useWakeLock } from './useWakeLock';
 
@@ -43,6 +57,10 @@ interface ActiveCallViewProps {
   livekitUrl: string;
   devices: SelectedDevices;
   minimised: boolean;
+  conversation: ConversationSummary | null;
+  currentUserId: string;
+  currentUserName: string;
+  onlineUsers: Set<string>;
   onMinimiseChange: (minimised: boolean) => void;
   onConnected: () => void;
   onReconnecting: () => void;
@@ -57,6 +75,10 @@ export function ActiveCallView({
   livekitUrl,
   devices,
   minimised,
+  conversation,
+  currentUserId,
+  currentUserName,
+  onlineUsers,
   onMinimiseChange,
   onConnected,
   onReconnecting,
@@ -91,6 +113,10 @@ export function ActiveCallView({
         status={status}
         devices={devices}
         minimised={minimised}
+        conversation={conversation}
+        currentUserId={currentUserId}
+        currentUserName={currentUserName}
+        onlineUsers={onlineUsers}
         onMinimiseChange={onMinimiseChange}
         onReconnecting={onReconnecting}
         onReconnected={onReconnected}
@@ -105,6 +131,10 @@ interface ActiveCallStageProps {
   status: 'outgoing' | 'connecting' | 'active' | 'reconnecting';
   devices: SelectedDevices;
   minimised: boolean;
+  conversation: ConversationSummary | null;
+  currentUserId: string;
+  currentUserName: string;
+  onlineUsers: Set<string>;
   onMinimiseChange: (minimised: boolean) => void;
   onReconnecting: () => void;
   onReconnected: () => void;
@@ -116,6 +146,10 @@ function ActiveCallStage({
   status,
   devices,
   minimised,
+  conversation,
+  currentUserId,
+  currentUserName,
+  onlineUsers,
   onMinimiseChange,
   onReconnecting,
   onReconnected,
@@ -127,6 +161,7 @@ function ActiveCallStage({
     isMicrophoneEnabled,
     isCameraEnabled,
     isScreenShareEnabled,
+    cameraTrack,
   } = useLocalParticipant();
   const participants = useParticipants();
   const cameraTracks = useTracks([Track.Source.Camera], {
@@ -147,6 +182,10 @@ function ActiveCallStage({
     devices.audioOutputId ?? '',
   );
   const [mediaAnnouncement, setMediaAnnouncement] = useState('');
+  const [chatOpen, setChatOpen] = useState(false);
+  const [raisedHands, setRaisedHands] = useState<Record<string, boolean>>({});
+  const [blurEnabled, setBlurEnabled] = useState(false);
+  const [videoShareMode, setVideoShareMode] = useState(false);
 
   const controlsBarRef = useRef<HTMLDivElement | null>(null);
   const hideTimerRef = useRef<number | null>(null);
@@ -161,9 +200,16 @@ function ActiveCallStage({
     typeof navigator !== 'undefined' &&
     typeof navigator.mediaDevices?.enumerateDevices === 'function';
 
+  const supportsBlur = useMemo(() => {
+    try {
+      return supportsBackgroundProcessors();
+    } catch {
+      return false;
+    }
+  }, []);
+
   useWakeLock(status === 'active' || status === 'reconnecting');
 
-  // Call duration timer once active
   useEffect(() => {
     if (status !== 'active') return;
     const id = window.setInterval(() => {
@@ -172,7 +218,6 @@ function ActiveCallStage({
     return () => window.clearInterval(id);
   }, [status]);
 
-  // Apply initial output device if selected in pre-call check
   useEffect(() => {
     if (devices.audioOutputId && supportsAudioOutputSwitch) {
       void room
@@ -181,7 +226,6 @@ function ActiveCallStage({
     }
   }, [devices.audioOutputId, room, supportsAudioOutputSwitch]);
 
-  // Enumerate output devices
   useEffect(() => {
     if (!supportsAudioOutputSwitch) return;
     let active = true;
@@ -202,7 +246,7 @@ function ActiveCallStage({
     };
   }, [supportsAudioOutputSwitch]);
 
-  // Room events: audio playback, reconnection, connection quality
+  // Room events: audio playback, reconnection, connection quality, raise hand DataChannel
   useEffect(() => {
     const onAudioPlayback = () => setCanPlaybackAudio(room.canPlaybackAudio);
     const onConnState = (state: ConnectionState) => {
@@ -223,23 +267,67 @@ function ActiveCallStage({
         );
       }
     };
+    const onDataReceived = (
+      payload: Uint8Array,
+      participant?: Participant,
+    ) => {
+      if (!participant) return;
+      try {
+        const parsed = JSON.parse(new TextDecoder().decode(payload)) as {
+          type?: string;
+          raised?: boolean;
+        };
+        if (parsed.type === 'raise_hand') {
+          const raised = Boolean(parsed.raised);
+          setRaisedHands((prev) => ({
+            ...prev,
+            [participant.identity]: raised,
+          }));
+          if (raised) {
+            setMediaAnnouncement(
+              strings.calls.handRaisedNotice(
+                participant.name || participant.identity,
+              ),
+            );
+          }
+        }
+      } catch {
+        // Ignore malformed data packets
+      }
+    };
 
     room.on(RoomEvent.AudioPlaybackStatusChanged, onAudioPlayback);
     room.on(RoomEvent.ConnectionStateChanged, onConnState);
     room.on(RoomEvent.ConnectionQualityChanged, onQualityChanged);
+    room.on(RoomEvent.DataReceived, onDataReceived);
 
     return () => {
       room.off(RoomEvent.AudioPlaybackStatusChanged, onAudioPlayback);
       room.off(RoomEvent.ConnectionStateChanged, onConnState);
       room.off(RoomEvent.ConnectionQualityChanged, onQualityChanged);
+      room.off(RoomEvent.DataReceived, onDataReceived);
     };
   }, [onReconnected, onReconnecting, room]);
 
-  // Auto-hide controls after 4s on video calls unless keyboard focus is inside
+  // Apply or remove background blur processor when toggled
+  useEffect(() => {
+    const videoTrack = cameraTrack?.track;
+    if (!(videoTrack instanceof LocalVideoTrack) || !supportsBlur) return;
+
+    if (blurEnabled) {
+      const processor = BackgroundBlur(10);
+      void videoTrack.setProcessor(processor).catch(() => {
+        setBlurEnabled(false);
+      });
+    } else {
+      void videoTrack.stopProcessor().catch(() => {});
+    }
+  }, [blurEnabled, cameraTrack?.track, supportsBlur]);
+
   const resetHideTimer = useCallback(() => {
     setControlsVisible(true);
     if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);
-    if (!isCameraEnabled || minimised) return;
+    if (!isCameraEnabled || minimised || chatOpen) return;
 
     hideTimerRef.current = window.setTimeout(() => {
       const focusedInside = controlsBarRef.current?.contains(
@@ -249,7 +337,7 @@ function ActiveCallStage({
         setControlsVisible(false);
       }
     }, 4000);
-  }, [isCameraEnabled, minimised]);
+  }, [chatOpen, isCameraEnabled, minimised]);
 
   useEffect(() => {
     resetHideTimer();
@@ -286,7 +374,7 @@ function ActiveCallStage({
     void localParticipant
       .setScreenShareEnabled(
         !isScreenShareEnabled,
-        buildScreenShareOptions('text', true),
+        buildScreenShareOptions(videoShareMode ? 'video' : 'text', true),
       )
       .catch(() => {});
   }, [
@@ -294,14 +382,28 @@ function ActiveCallStage({
     localParticipant,
     someoneElseSharing,
     supportsScreenShare,
+    videoShareMode,
   ]);
+
+  const isLocalHandRaised = Boolean(raisedHands[localParticipant.identity]);
+
+  const handleToggleRaiseHand = useCallback(() => {
+    const next = !isLocalHandRaised;
+    setRaisedHands((prev) => ({
+      ...prev,
+      [localParticipant.identity]: next,
+    }));
+    const bytes = new TextEncoder().encode(
+      JSON.stringify({ type: 'raise_hand', raised: next }),
+    );
+    void localParticipant.publishData(bytes, { reliable: true }).catch(() => {});
+  }, [isLocalHandRaised, localParticipant]);
 
   const handleEnd = useCallback(() => {
     void room.disconnect(true);
     onEnd();
   }, [onEnd, room]);
 
-  // PC keyboard shortcuts: M mic, V camera, S share, Esc minimise
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
@@ -334,10 +436,7 @@ function ActiveCallStage({
   ]);
 
   const durationText = `${String(Math.floor(elapsedSec / 60)).padStart(2, '0')}:${String(elapsedSec % 60).padStart(2, '0')}`;
-  const remoteParticipant = participants.find((p) => !p.isLocal);
-  const remoteCameraTrack = remoteParticipant
-    ? cameraTracks.find((t) => t.participant.sid === remoteParticipant.sid)
-    : undefined;
+  const remoteParticipants = participants.filter((p) => !p.isLocal);
   const localCameraTrack = cameraTracks.find((t) => t.participant.isLocal);
 
   if (minimised) {
@@ -426,26 +525,6 @@ function ActiveCallStage({
             </button>
           ) : null}
 
-          {supportsAudioOutputSwitch && audioOutputs.length > 1 ? (
-            <select
-              value={selectedOutputId}
-              onChange={(e) => {
-                setSelectedOutputId(e.target.value);
-                void room
-                  .switchActiveDevice('audiooutput', e.target.value)
-                  .catch(() => {});
-              }}
-              aria-label={strings.calls.preCallSpeakerLabel}
-              className="min-h-[44px] rounded-[14px] bg-[var(--color-stage-surface)] px-3 text-[14px]"
-            >
-              {audioOutputs.map((d) => (
-                <option key={d.deviceId} value={d.deviceId}>
-                  {d.label || strings.calls.preCallSpeakerLabel}
-                </option>
-              ))}
-            </select>
-          ) : null}
-
           <button
             type="button"
             onClick={() => onMinimiseChange(true)}
@@ -463,71 +542,154 @@ function ActiveCallStage({
         </div>
       ) : null}
 
-      {/* Main stage */}
-      <main className="relative flex min-h-0 flex-1 items-center justify-center px-4 pb-2">
-        {activeScreenTrack ? (
-          <div className="flex h-full w-full flex-col gap-3 lg:flex-row">
-            <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-[14px] bg-[#0b1020]">
-              <div className="bg-[var(--color-stage-surface)] px-3 py-2 text-[13px]">
-                {strings.calls.someoneSharing(
-                  activeScreenTrack.participant.isLocal
-                    ? strings.calls.youLabel
-                    : call.peerName,
-                )}
-              </div>
-              <VideoTrack
-                trackRef={activeScreenTrack}
-                playsInline
-                className="h-full w-full flex-1 object-contain"
-              />
-            </div>
-            <div className="flex h-28 shrink-0 gap-2 lg:h-full lg:w-56 lg:flex-col">
-              <VoiceGlowTile
-                name={call.peerName}
-                avatarUrl={call.peerAvatarUrl}
-                participant={remoteParticipant}
-                trackRef={remoteCameraTrack}
-              />
-              <VoiceGlowTile
-                name={strings.calls.youLabel}
-                avatarUrl={null}
-                participant={localParticipant}
-                trackRef={localCameraTrack}
-                isLocal
-              />
-            </div>
-          </div>
-        ) : (
-          <div className="relative h-full w-full">
-            <VoiceGlowTile
-              name={call.peerName}
-              avatarUrl={call.peerAvatarUrl}
-              participant={remoteParticipant}
-              trackRef={remoteCameraTrack}
-            />
-            {isCameraEnabled ? (
-              <div className="absolute bottom-3 end-3 h-36 w-28 overflow-hidden rounded-[14px] shadow-xl sm:h-40 sm:w-56">
-                <VoiceGlowTile
-                  name={strings.calls.youLabel}
-                  avatarUrl={null}
-                  participant={localParticipant}
-                  trackRef={localCameraTrack}
-                  isLocal
+      {/* Main stage + optional in-call chat drawer */}
+      <main className="relative flex min-h-0 flex-1 gap-3 px-4 pb-2">
+        <div className="relative flex min-h-0 flex-1">
+          {activeScreenTrack ? (
+            <div className="flex h-full w-full flex-col gap-3 lg:flex-row">
+              <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-[14px] bg-[#0b1020]">
+                <div className="bg-[var(--color-stage-surface)] px-3 py-2 text-[13px]">
+                  {strings.calls.someoneSharing(
+                    activeScreenTrack.participant.isLocal
+                      ? strings.calls.youLabel
+                      : activeScreenTrack.participant.name ||
+                          activeScreenTrack.participant.identity,
+                  )}
+                </div>
+                <VideoTrack
+                  trackRef={activeScreenTrack}
+                  playsInline
+                  className="h-full w-full flex-1 object-contain"
                 />
               </div>
-            ) : null}
+
+              <div className="flex h-28 shrink-0 gap-2 overflow-x-auto lg:h-full lg:w-60 lg:flex-col lg:overflow-y-auto">
+                {remoteParticipants.map((p) => {
+                  const track = cameraTracks.find(
+                    (t) => t.participant.sid === p.sid,
+                  );
+                  return (
+                    <div key={p.sid} className="h-full w-36 shrink-0 lg:h-36 lg:w-full">
+                      <VoiceGlowTile
+                        name={p.name || p.identity}
+                        avatarUrl={null}
+                        participant={p}
+                        trackRef={track}
+                        handRaised={Boolean(raisedHands[p.identity])}
+                      />
+                    </div>
+                  );
+                })}
+                <div className="h-full w-36 shrink-0 lg:h-36 lg:w-full">
+                  <VoiceGlowTile
+                    name={strings.calls.youLabel}
+                    avatarUrl={null}
+                    participant={localParticipant}
+                    trackRef={localCameraTrack}
+                    isLocal
+                    handRaised={isLocalHandRaised}
+                  />
+                </div>
+              </div>
+            </div>
+          ) : remoteParticipants.length <= 1 ? (
+            <div className="relative h-full w-full">
+              <VoiceGlowTile
+                name={
+                  remoteParticipants[0]?.name ||
+                  remoteParticipants[0]?.identity ||
+                  call.peerName
+                }
+                avatarUrl={call.peerAvatarUrl}
+                participant={remoteParticipants[0]}
+                trackRef={
+                  remoteParticipants[0]
+                    ? cameraTracks.find(
+                        (t) => t.participant.sid === remoteParticipants[0].sid,
+                      )
+                    : undefined
+                }
+                handRaised={
+                  remoteParticipants[0]
+                    ? Boolean(raisedHands[remoteParticipants[0].identity])
+                    : false
+                }
+              />
+              {isCameraEnabled ? (
+                <div className="absolute bottom-3 end-3 h-36 w-28 overflow-hidden rounded-[14px] shadow-xl sm:h-40 sm:w-56">
+                  <VoiceGlowTile
+                    name={strings.calls.youLabel}
+                    avatarUrl={null}
+                    participant={localParticipant}
+                    trackRef={localCameraTrack}
+                    isLocal
+                    handRaised={isLocalHandRaised}
+                  />
+                </div>
+              ) : null}
+            </div>
+          ) : (
+            <div
+              className={`grid h-full w-full gap-3 ${getGroupGridClass(
+                participants.length,
+              )}`}
+            >
+              {participants.map((p) => {
+                const track = cameraTracks.find(
+                  (t) => t.participant.sid === p.sid,
+                );
+                return (
+                  <VoiceGlowTile
+                    key={p.sid}
+                    name={p.isLocal ? strings.calls.youLabel : p.name || p.identity}
+                    avatarUrl={null}
+                    participant={p}
+                    trackRef={track}
+                    isLocal={p.isLocal}
+                    handRaised={Boolean(raisedHands[p.identity])}
+                  />
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* In-call chat panel */}
+        {chatOpen && conversation ? (
+          <div className="fixed inset-0 z-50 flex flex-col bg-[var(--color-bg)] text-[var(--color-text)] lg:static lg:z-auto lg:w-80 lg:overflow-hidden lg:rounded-[14px]">
+            <div className="flex items-center justify-between bg-[var(--color-surface)] px-4 py-2 lg:hidden">
+              <span className="text-[15px] font-semibold">
+                {strings.calls.chatButton}
+              </span>
+              <button
+                type="button"
+                onClick={() => setChatOpen(false)}
+                aria-label={strings.common.cancel}
+                className="flex h-10 w-10 items-center justify-center rounded-full"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="min-h-0 flex-1">
+              <ConversationView
+                conversation={conversation}
+                currentUserId={currentUserId}
+                currentUserName={currentUserName}
+                onlineUsers={onlineUsers}
+              />
+            </div>
           </div>
-        )}
+        ) : null}
       </main>
 
-      {/* Controls bar */}
+      {/* Controls bar: Microphone, Camera, Share screen, Chat, More, End */}
       <footer
         ref={controlsBarRef}
         className={`flex justify-center px-4 py-4 transition-opacity duration-200 ${
           controlsVisible ? 'opacity-100' : 'pointer-events-none opacity-0'
         }`}
       >
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-3">
           <button
             type="button"
             onClick={handleToggleMic}
@@ -545,7 +707,7 @@ function ActiveCallStage({
             ) : (
               <MicOff className="h-5 w-5" />
             )}
-            <span className="hidden sm:inline">
+            <span className="hidden lg:inline">
               {isMicrophoneEnabled ? strings.calls.micOn : strings.calls.micOff}
             </span>
           </button>
@@ -567,7 +729,7 @@ function ActiveCallStage({
             ) : (
               <VideoOff className="h-5 w-5" />
             )}
-            <span className="hidden sm:inline">
+            <span className="hidden lg:inline">
               {isCameraEnabled ? strings.calls.camOn : strings.calls.camOff}
             </span>
           </button>
@@ -593,13 +755,111 @@ function ActiveCallStage({
               ) : (
                 <Monitor className="h-5 w-5" />
               )}
-              <span className="hidden sm:inline">
+              <span className="hidden lg:inline">
                 {isScreenShareEnabled
                   ? strings.calls.shareStop
                   : strings.calls.shareStart}
               </span>
             </button>
           ) : null}
+
+          {conversation ? (
+            <button
+              type="button"
+              onClick={() => setChatOpen((prev) => !prev)}
+              aria-label={strings.calls.chatButton}
+              className={`flex h-[56px] min-w-[56px] items-center justify-center gap-2 rounded-full px-4 text-[15px] font-medium ${
+                chatOpen
+                  ? 'bg-[var(--color-cobalt)]'
+                  : 'bg-[var(--color-stage-surface)]'
+              }`}
+            >
+              <MessageSquare className="h-5 w-5" />
+              <span className="hidden lg:inline">{strings.calls.chatButton}</span>
+            </button>
+          ) : null}
+
+          <DropdownMenu.Root>
+            <DropdownMenu.Trigger asChild>
+              <button
+                type="button"
+                aria-label={strings.calls.moreButton}
+                className="flex h-[56px] min-w-[56px] items-center justify-center gap-2 rounded-full bg-[var(--color-stage-surface)] px-4 text-[15px] font-medium"
+              >
+                <MoreHorizontal className="h-5 w-5" />
+                <span className="hidden lg:inline">
+                  {strings.calls.moreButton}
+                </span>
+              </button>
+            </DropdownMenu.Trigger>
+            <DropdownMenu.Portal>
+              <DropdownMenu.Content
+                sideOffset={8}
+                className="z-50 min-w-[220px] rounded-[14px] bg-[var(--color-surface)] p-2 text-[var(--color-text)] shadow-xl"
+              >
+                <DropdownMenu.Item
+                  onSelect={handleToggleRaiseHand}
+                  className="flex min-h-[44px] cursor-pointer items-center gap-2.5 rounded-[10px] px-3 text-[15px] outline-none hover:bg-[var(--color-surface-subtle)]"
+                >
+                  <Hand className="h-4 w-4 text-[var(--color-cobalt)]" />
+                  <span>
+                    {isLocalHandRaised
+                      ? strings.calls.lowerHand
+                      : strings.calls.raiseHand}
+                  </span>
+                </DropdownMenu.Item>
+
+                {supportsBlur && isCameraEnabled ? (
+                  <DropdownMenu.Item
+                    onSelect={() => setBlurEnabled((prev) => !prev)}
+                    className="flex min-h-[44px] cursor-pointer items-center justify-between gap-2.5 rounded-[10px] px-3 text-[15px] outline-none hover:bg-[var(--color-surface-subtle)]"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Sparkles className="h-4 w-4 text-[var(--color-cobalt)]" />
+                      <span>{strings.calls.backgroundBlur}</span>
+                    </span>
+                    <span className="text-[13px] text-[var(--color-text-muted)]">
+                      {blurEnabled ? 'On' : 'Off'}
+                    </span>
+                  </DropdownMenu.Item>
+                ) : null}
+
+                {supportsScreenShare ? (
+                  <DropdownMenu.Item
+                    onSelect={() => setVideoShareMode((prev) => !prev)}
+                    className="flex min-h-[44px] cursor-pointer items-center justify-between gap-2.5 rounded-[10px] px-3 text-[15px] outline-none hover:bg-[var(--color-surface-subtle)]"
+                  >
+                    <span className="text-[14px]">{strings.calls.shareVideoMode}</span>
+                    <span className="text-[13px] text-[var(--color-text-muted)]">
+                      {videoShareMode ? 'On' : 'Off'}
+                    </span>
+                  </DropdownMenu.Item>
+                ) : null}
+
+                {supportsAudioOutputSwitch && audioOutputs.length > 1 ? (
+                  <div className="mt-1 border-t border-[var(--color-surface-subtle)] pt-1">
+                    <select
+                      value={selectedOutputId}
+                      onChange={(e) => {
+                        setSelectedOutputId(e.target.value);
+                        void room
+                          .switchActiveDevice('audiooutput', e.target.value)
+                          .catch(() => {});
+                      }}
+                      aria-label={strings.calls.preCallSpeakerLabel}
+                      className="min-h-[44px] w-full rounded-[10px] bg-[var(--color-surface-subtle)] px-2 text-[14px]"
+                    >
+                      {audioOutputs.map((d) => (
+                        <option key={d.deviceId} value={d.deviceId}>
+                          {d.label || strings.calls.preCallSpeakerLabel}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ) : null}
+              </DropdownMenu.Content>
+            </DropdownMenu.Portal>
+          </DropdownMenu.Root>
 
           <button
             type="button"
@@ -608,7 +868,7 @@ function ActiveCallStage({
             className="flex h-[56px] min-w-[56px] items-center justify-center gap-2 rounded-full bg-[var(--color-red)] px-5 text-[15px] font-medium text-white"
           >
             <PhoneOff className="h-5 w-5" />
-            <span className="hidden sm:inline">{strings.calls.endCall}</span>
+            <span className="hidden lg:inline">{strings.calls.endCall}</span>
           </button>
         </div>
       </footer>
@@ -622,6 +882,7 @@ interface VoiceGlowTileProps {
   participant: Participant | undefined;
   trackRef: ReturnType<typeof useTracks>[number] | undefined;
   isLocal?: boolean;
+  handRaised?: boolean;
 }
 
 function VoiceGlowTile({
@@ -630,6 +891,7 @@ function VoiceGlowTile({
   participant,
   trackRef,
   isLocal = false,
+  handRaised = false,
 }: VoiceGlowTileProps) {
   const isSpeaking = participant?.isSpeaking ?? false;
   const audioLevel = participant?.audioLevel ?? 0;
@@ -657,6 +919,15 @@ function VoiceGlowTile({
       ) : (
         <Avatar src={avatarUrl} name={name} size="lg" />
       )}
+
+      {handRaised ? (
+        <span
+          aria-label={strings.calls.raiseHand}
+          className="absolute top-2 end-2 flex h-8 w-8 items-center justify-center rounded-full bg-[var(--color-cobalt)] text-white shadow"
+        >
+          <Hand className="h-4 w-4" aria-hidden="true" />
+        </span>
+      ) : null}
 
       <span className="absolute bottom-2 start-2 rounded-full bg-black/55 px-2.5 py-0.5 text-[13px] text-white">
         {name}

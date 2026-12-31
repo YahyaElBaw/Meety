@@ -481,6 +481,13 @@ export function AppShell({ profile }: AppShellProps) {
           livekitUrl={callState.livekitUrl}
           devices={callState.devices}
           minimised={callState.minimised}
+          conversation={
+            conversations.find((c) => c.id === callState.call?.conversationId) ??
+            null
+          }
+          currentUserId={profile.id}
+          currentUserName={profile.display_name || profile.username || 'User'}
+          onlineUsers={onlineUsers}
           onMinimiseChange={callState.setMinimised}
           onConnected={callState.markConnected}
           onReconnecting={callState.markReconnecting}
