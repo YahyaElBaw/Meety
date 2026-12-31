@@ -20,6 +20,7 @@ export const strings = {
     continueWithGoogle: 'Continue with Google',
     signingIn: 'Opening Google sign-in…',
     signInError: 'Could not start Google sign-in. Check your Supabase Auth settings and try again.',
+    backToWelcome: 'Back to welcome & switch Google account',
   },
   profile: {
     setupTitle: 'Set up your profile',

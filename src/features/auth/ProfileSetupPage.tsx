@@ -97,6 +97,11 @@ export function ProfileSetupPage({
     }
   };
 
+  const handleBackToWelcome = async () => {
+    if (!client) return;
+    await client.auth.signOut();
+  };
+
   return (
     <div
       className="flex min-h-[100dvh] items-center justify-center p-4"
@@ -162,6 +167,16 @@ export function ProfileSetupPage({
 
           <Button type="submit" disabled={saving} className="mt-1 w-full">
             {saving ? strings.common.saving : strings.profile.saveProfile}
+          </Button>
+
+          <Button
+            type="button"
+            variant="ghost"
+            disabled={saving}
+            onClick={() => void handleBackToWelcome()}
+            className="w-full text-[14px] text-[var(--color-text-muted)]"
+          >
+            {strings.auth.backToWelcome}
           </Button>
         </form>
       </Card>

@@ -21,11 +21,33 @@ interface ProfileApiResponse {
   };
 }
 
+function hasPendingAuthInUrlOrStorage(): boolean {
+  if (typeof window === 'undefined') return false;
+  const search = window.location.search;
+  const hash = window.location.hash;
+  if (search.includes('code=') || hash.includes('access_token=')) {
+    return true;
+  }
+  try {
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const key = window.localStorage.key(i);
+      if (key && key.startsWith('sb-') && key.endsWith('-auth-token')) {
+        return true;
+      }
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+  return false;
+}
+
 export function useAuth() {
   const client = getSupabaseClient();
   const queryClient = useQueryClient();
   const [session, setSession] = useState<Session | null>(null);
-  const [sessionReady, setSessionReady] = useState(!client);
+  const [sessionReady, setSessionReady] = useState(
+    () => !client || !hasPendingAuthInUrlOrStorage(),
+  );
 
   useEffect(() => {
     if (!client) return;
