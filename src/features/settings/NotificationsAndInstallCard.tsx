@@ -149,9 +149,18 @@ export function NotificationsAndInstallCard() {
               type="button"
               variant="secondary"
               disabled={busy}
-              onClick={() =>
-                void invokeAuthedApi('push-subscribe', { action: 'test' })
-              }
+              onClick={() => {
+                setError(null);
+                void invokeAuthedApi('push-subscribe', { action: 'test' }).catch(
+                  (err) => {
+                    setError(
+                      err instanceof Error
+                        ? err.message
+                        : 'Test notification failed.',
+                    );
+                  },
+                );
+              }}
             >
               <span>Test notification</span>
             </Button>

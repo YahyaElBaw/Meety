@@ -38,15 +38,30 @@ export async function sendWebPushToUser(
   db: Db,
   userId: string,
   payload: WebPushPayload,
-): Promise<void> {
-  if (!ensureVapid()) return;
+): Promise<{ sent: number; failed: number; reason?: string }> {
+  if (!ensureVapid()) {
+    return {
+      sent: 0,
+      failed: 0,
+      reason: 'VAPID_PUBLIC_KEY or VAPID_PRIVATE_KEY is missing in Supabase secrets.',
+    };
+  }
 
   const subs = await db
     .collection<PushSubscriptionDoc>('push_subscriptions')
     .find({ userId })
     .toArray();
 
-  if (subs.length === 0) return;
+  if (subs.length === 0) {
+    return {
+      sent: 0,
+      failed: 0,
+      reason: 'No push subscription saved for this user.',
+    };
+  }
+
+  let sent = 0;
+  let failed = 0;
 
   await Promise.all(
     subs.map(async (sub) => {
@@ -58,7 +73,9 @@ export async function sendWebPushToUser(
           },
           JSON.stringify(payload),
         );
+        sent += 1;
       } catch (err: unknown) {
+        failed += 1;
         const statusCode = (err as { statusCode?: number })?.statusCode;
         if (statusCode === 404 || statusCode === 410) {
           await db
@@ -68,4 +85,6 @@ export async function sendWebPushToUser(
       }
     }),
   );
+
+  return { sent, failed };
 }

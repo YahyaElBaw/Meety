@@ -43,13 +43,20 @@ Deno.serve(async (req: Request) => {
     const col = db.collection<PushSubscriptionDoc>('push_subscriptions');
 
     if (parsed.data.action === 'test') {
-      await sendWebPushToUser(db, user.userId, {
+      const result = await sendWebPushToUser(db, user.userId, {
         title: 'Meety',
         body: 'Notifications are working on this device.',
         url: '/',
         tag: 'meety-test',
       });
-      return jsonResponse({ ok: true }, 200, origin);
+      if (result.sent === 0) {
+        return jsonResponse(
+          { error: result.reason || 'Push delivery failed.' },
+          400,
+          origin,
+        );
+      }
+      return jsonResponse({ ok: true, sent: result.sent }, 200, origin);
     }
 
     if (parsed.data.action === 'unsubscribe') {
