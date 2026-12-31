@@ -140,6 +140,12 @@ export function ConversationView({
     channel
       .on('broadcast', { event: 'new_message' }, ({ payload }) => {
         const incoming = payload as ChatMessage;
+        setTypingUsers((prev) => {
+          if (!(incoming.senderId in prev)) return prev;
+          const next = { ...prev };
+          delete next[incoming.senderId];
+          return next;
+        });
         setServerMessages((prev) => {
           if (prev.some((m) => m.id === incoming.id)) return prev;
           return [...prev, incoming];
@@ -589,6 +595,19 @@ export function ConversationView({
             );
           })
         )}
+        {typingLabel ? (
+          <div
+            aria-live="polite"
+            className="me-auto inline-flex items-center gap-2 rounded-[18px] bg-[var(--color-surface)] px-4 py-2.5 text-[14px] text-[var(--color-text-muted)]"
+          >
+            <span className="inline-flex items-center gap-1" aria-hidden="true">
+              <span className="h-2 w-2 animate-bounce rounded-full bg-[var(--color-text-muted)] [animation-delay:-0.24s]" />
+              <span className="h-2 w-2 animate-bounce rounded-full bg-[var(--color-text-muted)] [animation-delay:-0.12s]" />
+              <span className="h-2 w-2 animate-bounce rounded-full bg-[var(--color-text-muted)]" />
+            </span>
+            <span>{typingLabel}</span>
+          </div>
+        ) : null}
         <div ref={bottomRef} />
       </div>
 
