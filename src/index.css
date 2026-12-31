@@ -30,6 +30,21 @@
   }
 }
 
+@keyframes meety-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-meety-fade-up {
+  animation: meety-fade-up 320ms var(--motion-ease) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
