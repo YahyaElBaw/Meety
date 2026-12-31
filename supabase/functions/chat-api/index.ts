@@ -350,7 +350,7 @@ Deno.serve(async (req: Request) => {
       if (
         attachment &&
         !attachment.storagePath.startsWith(`${conv._id}/`) &&
-        !attachment.storagePath.startsWith(`meety-chat/${conv._id}/`)
+        !attachment.storagePath.startsWith(`Meety/${conv._id}/`)
       ) {
         return jsonResponse({ error: 'Invalid attachment path.' }, 403, origin);
       }
@@ -464,7 +464,7 @@ Deno.serve(async (req: Request) => {
       const cloudSecret = Deno.env.get('CLOUDINARY_API_SECRET');
 
       if (cloudName && cloudKey && cloudSecret) {
-        const folder = `meety-chat/${conv._id}`;
+        const folder = `Meety/${conv._id}`;
         const timestamp = Math.floor(Date.now() / 1000).toString();
         const toSign = `folder=${folder}&timestamp=${timestamp}&type=authenticated${cloudSecret}`;
         const signature = await sha1Hex(toSign);
@@ -509,7 +509,7 @@ Deno.serve(async (req: Request) => {
     }
 
     // getDownloadUrl
-    if (parsed.data.storagePath.startsWith(`meety-chat/${conv._id}/`)) {
+    if (parsed.data.storagePath.startsWith(`Meety/${conv._id}/`)) {
       const cloudName = Deno.env.get('CLOUDINARY_CLOUD_NAME');
       const cloudSecret = Deno.env.get('CLOUDINARY_API_SECRET');
       if (!cloudName || !cloudSecret) {
