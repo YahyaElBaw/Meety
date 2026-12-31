@@ -15,7 +15,7 @@ export function Devices() {
   return (
     <section className="mx-auto w-full max-w-[1200px] px-[24px] py-[80px] sm:px-[40px] lg:py-[128px]">
       <Reveal>
-        <div className="max-w-[62ch] text-left">
+        <div className="max-w-[62ch] text-start">
           <h2 className="text-[28px] leading-[34px] font-semibold tracking-[-0.015em] text-[var(--color-welcome-text)] lg:text-[40px] lg:leading-[46px]">
             {t.devicesTitle}
           </h2>

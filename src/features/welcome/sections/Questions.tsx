@@ -45,7 +45,7 @@ export function Questions() {
                       aria-expanded={isOpen}
                       aria-controls={panelId}
                       onClick={() => toggle(idx)}
-                      className="flex min-h-[56px] w-full cursor-pointer items-center justify-between gap-4 py-4 text-left text-[19px] leading-[26px] font-semibold text-[var(--color-welcome-text)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-cobalt)] lg:text-[22px] lg:leading-[30px]"
+                      className="flex min-h-[56px] w-full cursor-pointer items-center justify-between gap-4 py-4 text-start text-[19px] leading-[26px] font-semibold text-[var(--color-welcome-text)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-cobalt)] lg:text-[22px] lg:leading-[30px]"
                     >
                       <span>{item.q}</span>
                       <ChevronDown

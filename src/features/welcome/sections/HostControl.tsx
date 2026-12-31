@@ -16,7 +16,7 @@ export function HostControl() {
       <div className="mx-auto w-full max-w-[1200px] px-[24px] sm:px-[40px]">
         <Reveal>
           <div className="grid items-center gap-[24px] lg:grid-cols-12 lg:gap-12">
-            <div className="text-left lg:col-span-6">
+            <div className="text-start lg:col-span-6">
               <h2 className="max-w-[62ch] text-[28px] leading-[34px] font-semibold tracking-[-0.015em] text-white lg:text-[40px] lg:leading-[46px]">
                 {t.hostTitle}
               </h2>

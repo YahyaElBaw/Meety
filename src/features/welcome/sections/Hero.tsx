@@ -31,8 +31,8 @@ export function Hero({
   return (
     <section className="mx-auto w-full max-w-[1200px] px-[24px] pb-[80px] pt-6 sm:px-[40px] sm:pt-10 lg:pb-[128px] lg:pt-14">
       <div className="grid items-center gap-[24px] lg:grid-cols-12">
-        {/* Left 5 columns on PC; above the fold on 390x844 iPhone */}
-        <div className="text-left lg:col-span-5">
+        {/* Start 5 columns on PC; above the fold on 390x844 iPhone */}
+        <div className="text-start lg:col-span-5">
           <h1 className="max-w-[62ch] text-[38px] leading-[42px] font-semibold tracking-[-0.02em] text-[var(--color-welcome-text)] lg:text-[64px] lg:leading-[68px]">
             {t.heroTitle}
           </h1>
@@ -90,16 +90,16 @@ export function Hero({
           )}
         </div>
 
-        {/* Right 7 columns on PC; below controls on phone */}
+        {/* End 7 columns on PC; below controls on phone */}
         <div
           ref={sceneRef}
           role="img"
           aria-label={t.sceneAlt}
-          className="relative mt-4 rounded-[24px] bg-[var(--color-welcome-bg-soft)] p-3 sm:p-5 lg:col-span-7 lg:mt-0 lg:-mr-6 lg:p-6"
+          className="relative mt-4 rounded-[24px] bg-[var(--color-welcome-bg-soft)] p-3 sm:p-5 lg:col-span-7 lg:mt-0 lg:-me-6 lg:p-6"
         >
           <DesktopScene timeline={timeline} elevated />
 
-          <div className="pointer-events-none hidden sm:block sm:absolute sm:-bottom-6 sm:-right-2 lg:-bottom-8 lg:-right-4">
+          <div className="pointer-events-none hidden sm:block sm:absolute sm:-bottom-6 sm:-end-2 lg:-bottom-8 lg:-end-4">
             <PhoneScene timeline={timeline} />
           </div>
         </div>

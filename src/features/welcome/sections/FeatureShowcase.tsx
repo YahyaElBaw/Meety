@@ -255,7 +255,7 @@ export function FeatureShowcase() {
                   tabIndex={selected ? 0 : -1}
                   onClick={() => setActiveIndex(idx)}
                   onKeyDown={(e) => handleTabKeyDown(e, idx)}
-                  className={`w-full cursor-pointer rounded-[14px] border p-4 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-cobalt)] ${
+                  className={`w-full cursor-pointer rounded-[14px] border p-4 text-start transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-cobalt)] ${
                     selected
                       ? 'border-[var(--color-cobalt)] bg-[var(--color-welcome-bg-soft)]'
                       : 'border-transparent hover:bg-[var(--color-welcome-bg-soft)]/60'
@@ -295,7 +295,7 @@ export function FeatureShowcase() {
                   type="button"
                   aria-expanded={open}
                   onClick={() => setMobileOpen(open ? null : idx)}
-                  className="flex min-h-[52px] w-full cursor-pointer items-center justify-between gap-3 p-4 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-cobalt)]"
+                  className="flex min-h-[52px] w-full cursor-pointer items-center justify-between gap-3 p-4 text-start focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-cobalt)]"
                 >
                   <span className="text-[19px] leading-[26px] font-semibold text-[var(--color-welcome-text)]">
                     {item.title}
