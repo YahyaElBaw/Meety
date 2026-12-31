@@ -1,9 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { Mic, Video, X } from 'lucide-react';
+import type { CameraQualityProfile } from '../../core/media/types';
+import { isAppleTouchDevice } from '../../core/pushHelpers';
 import { strings } from '../../strings/en';
 import { Button } from '../../ui/Button';
-import type { PreCallTarget, SelectedDevices } from './callStore';
+import {
+  useCallStore,
+  type PreCallTarget,
+  type SelectedDevices,
+} from './callStore';
 
 interface PreCallCheckModalProps {
   target: PreCallTarget | null;
@@ -30,6 +36,14 @@ export function PreCallCheckModal({
   const [micLevel, setMicLevel] = useState(0);
   const [permError, setPermError] = useState<string | null>(null);
 
+  const mediaPrefs = useCallStore((s) => s.mediaPrefs);
+  const setMediaPrefs = useCallStore((s) => s.setMediaPrefs);
+  const isMobile =
+    typeof navigator !== 'undefined' &&
+    isAppleTouchDevice(navigator.userAgent, navigator.maxTouchPoints ?? 0);
+
+  const { cameraProfile, soundMode, reduceBackgroundNoise } = mediaPrefs;
+
   const supportsSpeakerSelect =
     typeof HTMLMediaElement !== 'undefined' &&
     'setSinkId' in HTMLMediaElement.prototype;
@@ -44,14 +58,41 @@ export function PreCallCheckModal({
     const startPreview = async () => {
       setPermError(null);
       try {
-        // Audio calls must NOT request camera permission
+        const audioOpts: MediaTrackConstraints =
+          soundMode === 'original'
+            ? {
+                echoCancellation: false,
+                noiseSuppression: false,
+                autoGainControl: false,
+                channelCount: 2,
+                ...(audioInputId ? { deviceId: { ideal: audioInputId } } : {}),
+              }
+            : {
+                echoCancellation: true,
+                noiseSuppression: reduceBackgroundNoise,
+                autoGainControl: true,
+                ...(audioInputId ? { deviceId: { ideal: audioInputId } } : {}),
+              };
+
+        const targetHeight =
+          cameraProfile === 'saver'
+            ? 360
+            : cameraProfile === 'fullhd' && !isMobile
+              ? 1080
+              : 720;
+        const targetWidth = Math.round((targetHeight * 16) / 9);
+
+        // Audio calls must NOT request camera permission; use ideal constraints
         stream = await navigator.mediaDevices.getUserMedia({
-          audio: audioInputId ? { deviceId: { exact: audioInputId } } : true,
+          audio: audioOpts,
           video:
             target.callType === 'video'
-              ? videoInputId
-                ? { deviceId: { exact: videoInputId } }
-                : { width: { ideal: 1280 }, height: { ideal: 720 } }
+              ? {
+                  width: { ideal: targetWidth },
+                  height: { ideal: targetHeight },
+                  facingMode: 'user',
+                  ...(videoInputId ? { deviceId: { ideal: videoInputId } } : {}),
+                }
               : false,
         });
 
@@ -113,7 +154,16 @@ export function PreCallCheckModal({
       if (stream) stream.getTracks().forEach((t) => t.stop());
       if (audioCtx) void audioCtx.close().catch(() => {});
     };
-  }, [target, audioInputId, videoInputId, audioOutputId]);
+  }, [
+    target,
+    audioInputId,
+    videoInputId,
+    audioOutputId,
+    cameraProfile,
+    soundMode,
+    reduceBackgroundNoise,
+    isMobile,
+  ]);
 
   return (
     <Dialog.Root open={Boolean(target)} onOpenChange={(open) => !open && onClose()}>
@@ -227,6 +277,70 @@ export function PreCallCheckModal({
                 </select>
               </label>
             ) : null}
+
+            {target?.callType === 'video' ? (
+              <label className="flex flex-col gap-1">
+                <span className="text-[13px] font-medium">
+                  {strings.calls.qualityLabel}
+                </span>
+                <select
+                  value={mediaPrefs.cameraProfile}
+                  onChange={(e) =>
+                    setMediaPrefs({
+                      cameraProfile: e.target.value as CameraQualityProfile,
+                    })
+                  }
+                  className="min-h-[44px] rounded-[14px] bg-[var(--color-surface-subtle)] px-3 text-[16px]"
+                >
+                  <option value="saver">{strings.calls.qualitySaver}</option>
+                  <option value="auto">{strings.calls.qualityAuto}</option>
+                  {!isMobile ? (
+                    <option value="fullhd">{strings.calls.qualityFullHd}</option>
+                  ) : null}
+                </select>
+                {mediaPrefs.cameraProfile === 'fullhd' ? (
+                  <span className="text-[12px] text-[var(--color-text-muted)]">
+                    {strings.calls.fullHdDataWarning}
+                  </span>
+                ) : null}
+              </label>
+            ) : null}
+
+            <div className="flex flex-col gap-2 rounded-[14px] bg-[var(--color-surface-subtle)] p-3 text-[14px]">
+              <label className="flex cursor-pointer items-center justify-between gap-2">
+                <span>{strings.calls.reduceNoise}</span>
+                <input
+                  type="checkbox"
+                  checked={
+                    mediaPrefs.soundMode === 'standard' &&
+                    mediaPrefs.reduceBackgroundNoise
+                  }
+                  disabled={mediaPrefs.soundMode === 'original'}
+                  onChange={(e) =>
+                    setMediaPrefs({ reduceBackgroundNoise: e.target.checked })
+                  }
+                  className="h-4 w-4 accent-[#2B4BF2]"
+                />
+              </label>
+              <label className="flex cursor-pointer items-center justify-between gap-2">
+                <span>{strings.calls.originalSound}</span>
+                <input
+                  type="checkbox"
+                  checked={mediaPrefs.soundMode === 'original'}
+                  onChange={(e) =>
+                    setMediaPrefs({
+                      soundMode: e.target.checked ? 'original' : 'standard',
+                    })
+                  }
+                  className="h-4 w-4 accent-[#2B4BF2]"
+                />
+              </label>
+              {mediaPrefs.soundMode === 'original' ? (
+                <span className="text-[12px] text-[var(--color-text-muted)]">
+                  {strings.calls.originalSoundTip}
+                </span>
+              ) : null}
+            </div>
           </div>
 
           {permError || error ? (

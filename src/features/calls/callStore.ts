@@ -1,5 +1,9 @@
 import { create } from 'zustand';
 import {
+  DEFAULT_MEDIA_PREFERENCES,
+  type MediaQualityPreferences,
+} from '../../core/media/types';
+import {
   callReducer,
   INITIAL_CALL_STATE,
   type ActiveCallInfo,
@@ -25,9 +29,11 @@ interface CallStore extends CallMachineState {
   token: string | null;
   livekitUrl: string | null;
   devices: SelectedDevices;
+  mediaPrefs: MediaQualityPreferences;
   preCallTarget: PreCallTarget | null;
   openPreCall: (target: PreCallTarget) => void;
   closePreCall: () => void;
+  setMediaPrefs: (patch: Partial<MediaQualityPreferences>) => void;
   startOutgoing: (
     call: ActiveCallInfo,
     token: string,
@@ -51,10 +57,15 @@ export const useCallStore = create<CallStore>((set) => ({
   token: null,
   livekitUrl: null,
   devices: {},
+  mediaPrefs: DEFAULT_MEDIA_PREFERENCES,
   preCallTarget: null,
 
   openPreCall: (target) => set({ preCallTarget: target }),
   closePreCall: () => set({ preCallTarget: null }),
+  setMediaPrefs: (patch) =>
+    set((state) => ({
+      mediaPrefs: { ...state.mediaPrefs, ...patch },
+    })),
 
   startOutgoing: (call, token, livekitUrl, devices) =>
     set((state) => ({

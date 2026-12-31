@@ -23,6 +23,7 @@ import {
   type Participant,
 } from 'livekit-client';
 import {
+  Activity,
   Hand,
   Maximize2,
   MessageSquare,
@@ -40,17 +41,24 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
-import { motion } from 'motion/react';
 import { getGroupGridClass } from '../../core/callLayout';
 import type { ActiveCallInfo } from '../../core/callStateMachine';
 import type { ChatMessage, ConversationSummary } from '../../core/chatTypes';
-import { buildRoomOptions, buildScreenShareOptions } from '../../core/mediaConfig';
+import {
+  buildAudioCaptureDefaults,
+  buildScreenShareOptions,
+  buildVideoCaptureDefaults,
+} from '../../core/media/quality';
+import { isAppleTouchDevice } from '../../core/pushHelpers';
 import { strings } from '../../strings/en';
 import { Avatar } from '../../ui/Avatar';
 import { getSupabaseClient, invokeAuthedApi } from '../auth/supabase';
 import { ConversationView } from '../chat/ConversationView';
 import { useVisualViewportKeyboardOffset } from '../chat/useVisualViewportOffset';
-import type { SelectedDevices } from './callStore';
+import { useCallStore, type SelectedDevices } from './callStore';
+import { ConnectionDetailsPanel } from './ConnectionDetailsPanel';
+import { SignalIndicator } from './SignalIndicator';
+import { useRoomInstance } from './useRoomInstance';
 import { useWakeLock } from './useWakeLock';
 
 interface ActiveCallViewProps {
@@ -88,26 +96,44 @@ export function ActiveCallView({
   onReconnected,
   onEnd,
 }: ActiveCallViewProps) {
-  const roomOptions = useMemo(() => buildRoomOptions(), []);
+  const mediaPrefs = useCallStore((s) => s.mediaPrefs);
+  const isMobile =
+    typeof navigator !== 'undefined' &&
+    isAppleTouchDevice(navigator.userAgent, navigator.maxTouchPoints ?? 0);
+
+  const effectivePrefs = useMemo(
+    () => ({ ...mediaPrefs, isMobile }),
+    [isMobile, mediaPrefs],
+  );
+  const room = useRoomInstance(`${call.callId}:${token}`, effectivePrefs);
+
+  const audioOpts = useMemo(
+    () =>
+      devices.audioInputId
+        ? {
+            ...buildAudioCaptureDefaults(effectivePrefs),
+            deviceId: { ideal: devices.audioInputId },
+          }
+        : buildAudioCaptureDefaults(effectivePrefs),
+    [devices.audioInputId, effectivePrefs],
+  );
+
+  const videoOpts = useMemo(
+    () =>
+      call.callType === 'video'
+        ? buildVideoCaptureDefaults(effectivePrefs, devices.videoInputId)
+        : false,
+    [call.callType, devices.videoInputId, effectivePrefs],
+  );
 
   return (
     <LiveKitRoom
+      room={room}
       serverUrl={livekitUrl}
       token={token}
       connect={true}
-      audio={
-        devices.audioInputId
-          ? { deviceId: devices.audioInputId }
-          : true
-      }
-      video={
-        call.callType === 'video'
-          ? devices.videoInputId
-            ? { deviceId: devices.videoInputId }
-            : true
-          : false
-      }
-      options={roomOptions}
+      audio={audioOpts}
+      video={videoOpts}
       onConnected={onConnected}
       onDisconnected={onEnd}
     >
@@ -186,6 +212,7 @@ function ActiveCallStage({
   );
   const [mediaAnnouncement, setMediaAnnouncement] = useState('');
   const [chatOpen, setChatOpen] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const [quickReply, setQuickReply] = useState('');
   const [sendingQuickReply, setSendingQuickReply] = useState(false);
   const [floatingBubbles, setFloatingBubbles] = useState<
@@ -999,6 +1026,14 @@ function ActiveCallStage({
                   </DropdownMenu.Item>
                 ) : null}
 
+                <DropdownMenu.Item
+                  onSelect={() => setDetailsOpen(true)}
+                  className="flex min-h-[44px] cursor-pointer items-center gap-2.5 rounded-[10px] px-3 text-[15px] outline-none hover:bg-[var(--color-surface-subtle)]"
+                >
+                  <Activity className="h-4 w-4 text-[var(--color-cobalt)]" />
+                  <span>{strings.calls.connectionDetails}</span>
+                </DropdownMenu.Item>
+
                 {supportsAudioOutputSwitch && audioOutputs.length > 1 ? (
                   <div className="mt-1 border-t border-[var(--color-surface-subtle)] pt-1">
                     <select
@@ -1035,6 +1070,12 @@ function ActiveCallStage({
           </button>
         </div>
       </footer>
+
+      <ConnectionDetailsPanel
+        open={detailsOpen}
+        room={room}
+        onClose={() => setDetailsOpen(false)}
+      />
     </div>
   );
 }
@@ -1056,19 +1097,35 @@ function VoiceGlowTile({
   isLocal = false,
   handRaised = false,
 }: VoiceGlowTileProps) {
-  const isSpeaking = participant?.isSpeaking ?? false;
-  const audioLevel = participant?.audioLevel ?? 0;
-  const glowSpread = isSpeaking ? Math.round(12 + audioLevel * 28) : 0;
+  const tileRef = useRef<HTMLDivElement | null>(null);
+
+  // Update Mango voice glow via CSS variable in rAF loop so tiles never re-render on speech frames
+  useEffect(() => {
+    const el = tileRef.current;
+    if (!el || !participant) return;
+
+    let rafId = 0;
+    const tick = () => {
+      const speaking = participant.isSpeaking;
+      const spread = speaking
+        ? Math.round(12 + (participant.audioLevel ?? 0) * 28)
+        : 0;
+      el.style.boxShadow = speaking
+        ? `0 0 0 3px var(--color-mango), 0 0 ${spread}px rgba(255, 180, 46, 0.55)`
+        : 'none';
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => {
+      cancelAnimationFrame(rafId);
+    };
+  }, [participant]);
 
   return (
-    <motion.div
-      animate={{
-        boxShadow: isSpeaking
-          ? `0 0 0 3px var(--color-mango), 0 0 ${glowSpread}px rgba(255, 180, 46, 0.55)`
-          : '0 0 0 0px transparent',
-      }}
-      transition={{ duration: 0.16, ease: 'easeOut' }}
-      className="relative flex h-full w-full items-center justify-center overflow-hidden rounded-[14px] bg-[var(--color-stage-surface)]"
+    <div
+      ref={tileRef}
+      className="relative flex h-full w-full items-center justify-center overflow-hidden rounded-[14px] bg-[var(--color-stage-surface)] transition-[box-shadow] duration-150 ease-out"
     >
       {trackRef && isTrackReference(trackRef) && !trackRef.publication.isMuted ? (
         <VideoTrack
@@ -1092,9 +1149,14 @@ function VoiceGlowTile({
         </span>
       ) : null}
 
-      <span className="absolute bottom-2 start-2 rounded-full bg-black/55 px-2.5 py-0.5 text-[13px] text-white">
-        {name}
-      </span>
-    </motion.div>
+      <div className="absolute bottom-2 start-2 flex items-center gap-1.5">
+        <span className="rounded-full bg-black/55 px-2.5 py-0.5 text-[13px] text-white">
+          {name}
+        </span>
+        {!isLocal && participant ? (
+          <SignalIndicator quality={participant.connectionQuality} />
+        ) : null}
+      </div>
+    </div>
   );
 }
