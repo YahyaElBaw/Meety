@@ -36,6 +36,23 @@ export const strings = {
     devicesBody: 'Add it to your Home Screen.',
     finalCtaTitle: 'Ready to meet?',
   },
+  welcome: {
+    skipToContent: 'Skip to content',
+    navFeatures: 'Features',
+    navHowItWorks: 'How it works',
+    navQuestions: 'Questions',
+    signIn: 'Sign in',
+    startMeeting: 'Start a meeting',
+    heroTitle: 'Meetings that feel like the same room',
+    heroLead:
+      'Clear video, readable screen sharing and chat, right in your browser.',
+    joinLabel: 'Meeting code or link',
+    joinPlaceholder: 'Enter a code or link',
+    joinButton: 'Join',
+    joinError: 'Check the code. It looks like abc-defg-hij.',
+    guestNote: 'Guests can join from a link, without an account.',
+    sceneAlt: 'A Meety meeting with three people and a shared screen.',
+  },
   profile: {
     setupTitle: 'Set up your profile',
     setupSubtitle: 'Choose a username and name so people can find you.',

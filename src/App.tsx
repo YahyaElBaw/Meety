@@ -8,12 +8,12 @@ import {
   useNavigate,
 } from 'react-router-dom';
 import { ProfileSetupPage } from './features/auth/ProfileSetupPage';
-import {
-  POST_SIGNIN_INTENT_KEY,
-  SignInPage,
-} from './features/auth/SignInPage';
 import { invokeAuthedApi } from './features/auth/supabase';
 import { useAuth } from './features/auth/useAuth';
+import {
+  POST_SIGNIN_INTENT_KEY,
+  WelcomePage,
+} from './features/welcome/WelcomePage';
 import { AppShell } from './ui/AppShell';
 import { Card } from './ui/Card';
 import { Skeleton } from './ui/Skeleton';
@@ -92,7 +92,7 @@ function AuthenticatedApp({ children }: { children?: React.ReactNode }) {
   }
 
   if (!session) {
-    return <SignInPage />;
+    return <WelcomePage />;
   }
 
   if (!profile || !profile.username) {
