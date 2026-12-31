@@ -443,37 +443,53 @@ function ActiveCallStage({
     return (
       <>
         <RoomAudioRenderer />
-        <div className="fixed bottom-16 end-4 z-50 flex items-center gap-3 rounded-full bg-[var(--color-ink)] px-4 py-2 text-white shadow-xl lg:bottom-4">
-          <Avatar
-            src={call.peerAvatarUrl}
-            name={call.peerName}
-            size="sm"
-            online
-          />
-          <div className="min-w-0">
-            <p className="truncate text-[14px] font-medium">{call.peerName}</p>
-            <p className="text-[12px] text-[var(--color-stage-muted)]">
-              {status === 'reconnecting'
-                ? strings.calls.reconnecting
-                : durationText}
-            </p>
+        <div
+          role="region"
+          aria-label={strings.calls.returnToCall}
+          className="fixed inset-x-0 top-0 z-50 flex items-center justify-between gap-3 border-b-2 border-[var(--color-green)] bg-[var(--color-ink)] px-4 py-2 text-white shadow-lg"
+          style={{ paddingTop: 'max(8px, env(safe-area-inset-top))' }}
+        >
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span
+              aria-hidden="true"
+              className="h-2.5 w-2.5 shrink-0 animate-pulse rounded-full bg-[var(--color-green)]"
+            />
+            <Avatar
+              src={call.peerAvatarUrl}
+              name={call.peerName}
+              size="sm"
+              online
+            />
+            <div className="min-w-0">
+              <p className="truncate text-[14px] font-semibold">
+                {call.peerName}
+              </p>
+              <p className="text-[12px] tabular-nums text-[var(--color-stage-muted)]">
+                {status === 'reconnecting'
+                  ? strings.calls.reconnecting
+                  : durationText}
+              </p>
+            </div>
           </div>
-          <button
-            type="button"
-            onClick={() => onMinimiseChange(false)}
-            aria-label={strings.calls.returnToCall}
-            className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--color-stage-surface)]"
-          >
-            <Maximize2 className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            onClick={handleEnd}
-            aria-label={strings.calls.endCall}
-            className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--color-red)]"
-          >
-            <PhoneOff className="h-4 w-4" />
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => onMinimiseChange(false)}
+              aria-label={strings.calls.returnToCall}
+              className="flex h-10 items-center gap-1.5 rounded-full bg-[var(--color-stage-surface)] px-3 text-[13px] font-medium"
+            >
+              <Maximize2 className="h-4 w-4" />
+              <span className="hidden sm:inline">{strings.calls.returnToCall}</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleEnd}
+              aria-label={strings.calls.endCall}
+              className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--color-red)]"
+            >
+              <PhoneOff className="h-4 w-4" />
+            </button>
+          </div>
         </div>
       </>
     );
@@ -483,7 +499,9 @@ function ActiveCallStage({
     <div
       onMouseMove={resetHideTimer}
       onTouchStart={resetHideTimer}
-      className="fixed inset-0 z-50 flex h-[100dvh] w-full flex-col bg-[var(--color-ink)] text-white"
+      className={`fixed inset-0 z-50 flex h-[100dvh] w-full flex-col bg-[var(--color-ink)] text-white ${
+        status === 'active' ? 'border-t-4 border-[var(--color-green)]' : ''
+      }`}
       style={{
         paddingTop: 'env(safe-area-inset-top)',
         paddingBottom: 'env(safe-area-inset-bottom)',
@@ -497,8 +515,14 @@ function ActiveCallStage({
       {/* Top bar */}
       <header className="flex items-center justify-between px-4 py-3">
         <div className="flex items-center gap-3">
+          {status === 'active' ? (
+            <span
+              aria-hidden="true"
+              className="h-2.5 w-2.5 rounded-full bg-[var(--color-green)]"
+            />
+          ) : null}
           <span className="text-[17px] font-semibold">{call.peerName}</span>
-          <span className="rounded-full bg-[var(--color-stage-surface)] px-2.5 py-0.5 text-[13px] text-[var(--color-stage-muted)]">
+          <span className="rounded-full bg-[var(--color-stage-surface)] px-2.5 py-0.5 text-[13px] tabular-nums text-[var(--color-stage-muted)]">
             {status === 'outgoing'
               ? strings.calls.calling
               : status === 'connecting'
