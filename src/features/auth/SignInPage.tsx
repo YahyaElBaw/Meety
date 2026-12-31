@@ -1,131 +1,45 @@
-import { useRef, useState } from 'react';
-import {
-  CalendarCheck2,
-  MessageCircle,
-  Mic,
-  MonitorUp,
-  PhoneOff,
-  Smartphone,
-  Video,
-} from 'lucide-react';
+import { type FormEvent, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { getMissingConfigKeys } from '../../core/config';
+import { normalizeMeetingCodeInput } from '../../core/meetings/meetingCode';
 import { strings } from '../../strings/en';
 import { BrandLogo } from '../../ui/BrandLogo';
 import { Button } from '../../ui/Button';
-import { Card } from '../../ui/Card';
 import { getPublicConfig, getSupabaseClient } from './supabase';
+import {
+  DevicesSnippet,
+  HeroMeetingVisual,
+  LobbyInviteSnippet,
+  ScreenShareSnippet,
+} from './WelcomeVisuals';
 
-type AuthMode = 'login' | 'signup';
-
-function GoogleMark() {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      aria-hidden="true"
-      className="h-5 w-5 shrink-0"
-    >
-      <path
-        fill="#FFFFFF"
-        d="M21.35 11.1h-9.17v2.98h5.27c-.23 1.48-1.69 4.34-5.27 4.34-3.17 0-5.76-2.62-5.76-5.85s2.59-5.85 5.76-5.85c1.81 0 3.02.77 3.71 1.43l2.53-2.44C16.8 4.19 14.7 3.25 12.18 3.25 7.21 3.25 3.18 7.28 3.18 12.25s4.03 9 9 9c5.19 0 8.63-3.65 8.63-8.79 0-.59-.06-1.04-.14-1.36Z"
-      />
-    </svg>
-  );
-}
-
-function MeetingStagePreview() {
-  return (
-    <div
-      aria-hidden="true"
-      className="relative overflow-hidden rounded-[18px] bg-[var(--color-stage)] p-3.5 text-[var(--color-stage-text)] shadow-inner"
-    >
-      <div className="mb-3 flex items-center justify-between text-[12px] text-[var(--color-stage-muted)]">
-        <span className="inline-flex items-center gap-1.5 font-medium text-[var(--color-stage-text)]">
-          <span className="h-2 w-2 animate-pulse rounded-full bg-[var(--color-green)]" />
-          m/sun-room-now
-        </span>
-        <span className="rounded-full bg-[var(--color-stage-surface)] px-2.5 py-0.5 text-[11px]">
-          720p · HD
-        </span>
-      </div>
-
-      <div className="grid grid-cols-2 gap-2.5">
-        <div className="relative flex aspect-[4/3] flex-col items-center justify-center rounded-[14px] bg-[var(--color-stage-surface)] ring-2 ring-[var(--color-mango)]">
-          <div className="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--color-cobalt)] text-[15px] font-semibold text-white">
-            AL
-          </div>
-          <span className="mt-2 text-[12px] font-medium text-[var(--color-stage-text)]">
-            Alex
-          </span>
-          <span className="absolute right-2 top-2 flex h-5 w-5 items-center justify-center rounded-full bg-[var(--color-mango)] text-[var(--color-ink)]">
-            <Mic className="h-3 w-3" />
-          </span>
-        </div>
-
-        <div className="relative flex aspect-[4/3] flex-col items-center justify-center rounded-[14px] bg-[var(--color-stage-surface)]/80">
-          <div className="flex h-11 w-11 items-center justify-center rounded-full bg-[#2b3764] text-[15px] font-semibold text-[var(--color-stage-text)]">
-            SM
-          </div>
-          <span className="mt-2 text-[12px] font-medium text-[var(--color-stage-muted)]">
-            Sam
-          </span>
-        </div>
-      </div>
-
-      <div className="mt-3 flex items-center justify-center gap-2">
-        <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--color-stage-surface)] text-[var(--color-stage-text)]">
-          <Mic className="h-3.5 w-3.5" />
-        </span>
-        <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--color-stage-surface)] text-[var(--color-stage-text)]">
-          <Video className="h-3.5 w-3.5" />
-        </span>
-        <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--color-stage-surface)] text-[var(--color-stage-text)]">
-          <MonitorUp className="h-3.5 w-3.5" />
-        </span>
-        <span className="flex h-8 w-9 items-center justify-center rounded-full bg-[var(--color-red)] text-white">
-          <PhoneOff className="h-3.5 w-3.5" />
-        </span>
-      </div>
-    </div>
-  );
-}
-
-const FEATURES = [
-  {
-    icon: Video,
-    title: strings.auth.featureVideoTitle,
-    body: strings.auth.featureVideoBody,
-  },
-  {
-    icon: CalendarCheck2,
-    title: strings.auth.featureLinksTitle,
-    body: strings.auth.featureLinksBody,
-  },
-  {
-    icon: MessageCircle,
-    title: strings.auth.featureChatTitle,
-    body: strings.auth.featureChatBody,
-  },
-] as const;
+export const POST_SIGNIN_INTENT_KEY = 'meety_post_signin_intent';
 
 export function SignInPage() {
   const client = getSupabaseClient();
+  const navigate = useNavigate();
   const missingKeys = getMissingConfigKeys(getPublicConfig());
-  const [mode, setMode] = useState<AuthMode>('login');
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const authCardRef = useRef<HTMLElement | null>(null);
 
-  const selectModeAndFocus = (nextMode: AuthMode) => {
-    setMode(nextMode);
-    setError(null);
-    authCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  };
+  const [signingIn, setSigningIn] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [codeInput, setCodeInput] = useState('');
+  const [codeError, setCodeError] = useState<string | null>(null);
 
-  const handleGoogleAuth = async () => {
+  const startGoogleSignIn = async (intent?: 'start-meeting') => {
     if (!client) return;
-    setError(null);
-    setLoading(true);
-    const { error: authError } = await client.auth.signInWithOAuth({
+    setAuthError(null);
+    setSigningIn(true);
+    try {
+      if (intent) {
+        window.sessionStorage.setItem(POST_SIGNIN_INTENT_KEY, intent);
+      } else {
+        window.sessionStorage.removeItem(POST_SIGNIN_INTENT_KEY);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+
+    const { error } = await client.auth.signInWithOAuth({
       provider: 'google',
       options: {
         redirectTo: window.location.origin,
@@ -134,245 +48,232 @@ export function SignInPage() {
         },
       },
     });
-    if (authError) {
-      setError(strings.auth.signInError);
-      setLoading(false);
+    if (error) {
+      setAuthError(strings.auth.signInError);
+      setSigningIn(false);
     }
   };
 
-  const isLogin = mode === 'login';
+  const handleJoinSubmit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const normalized = normalizeMeetingCodeInput(codeInput);
+    if (!normalized) {
+      setCodeError(strings.auth.invalidCode);
+      return;
+    }
+    setCodeError(null);
+    navigate(`/m/${normalized}`);
+  };
+
+  const configMissing = !client || missingKeys.length > 0;
 
   return (
     <div
-      className="relative h-[100dvh] overflow-y-auto overflow-x-hidden bg-[var(--color-bg)]"
+      id="top"
+      className="h-[100dvh] overflow-y-auto overflow-x-hidden bg-[var(--color-bg)] text-[var(--color-text)]"
       style={{
         paddingTop: 'calc(16px + env(safe-area-inset-top))',
         paddingBottom: 'calc(24px + env(safe-area-inset-bottom))',
       }}
     >
-      {/* Subtle ambient glow */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 top-0 h-[440px] opacity-65"
-        style={{
-          background:
-            'radial-gradient(60% 80% at 15% 10%, rgba(43, 75, 242, 0.14), transparent 70%), radial-gradient(50% 70% at 85% 20%, rgba(255, 180, 46, 0.10), transparent 70%)',
-        }}
-      />
-
-      {/* Top navigation bar */}
-      <header className="relative mx-auto flex w-full max-w-5xl items-center justify-between gap-3 px-4 pb-6 sm:px-6 lg:px-8">
+      {/* Header: Meety logo on the left, "Sign in" on the right. Nothing else. */}
+      <header className="mx-auto flex w-full max-w-6xl items-center justify-between gap-4 px-4 py-2 sm:px-6 lg:px-8">
         <BrandLogo variant="wordmark" />
-        <div className="flex items-center gap-2">
-          <Button
-            type="button"
-            variant="ghost"
-            onClick={() => selectModeAndFocus('login')}
-            className="min-h-[44px] px-4 text-[14px]"
-          >
-            {strings.auth.loginTab}
-          </Button>
-          <Button
-            type="button"
-            variant="primary"
-            onClick={() => selectModeAndFocus('signup')}
-            className="min-h-[44px] px-4 text-[14px]"
-          >
-            {strings.auth.signupTab}
-          </Button>
-        </div>
+        <Button
+          type="button"
+          variant="secondary"
+          disabled={signingIn || configMissing}
+          onClick={() => void startGoogleSignIn()}
+          className="min-h-[44px] px-5 text-[15px]"
+        >
+          {signingIn ? strings.auth.signingIn : strings.auth.signInButton}
+        </Button>
       </header>
 
-      <main className="relative mx-auto flex w-full max-w-5xl flex-col justify-center px-4 pb-6 sm:px-6 lg:min-h-[calc(100dvh-110px)] lg:px-8">
-        <div className="grid items-center gap-8 lg:grid-cols-12 lg:gap-12">
-          {/* Brand & product value */}
-          <section className="animate-meety-fade-up flex flex-col items-start lg:col-span-7">
-            <span className="inline-flex items-center rounded-full bg-[var(--color-surface)] px-3.5 py-1 text-[12px] font-medium text-[var(--color-cobalt)] shadow-xs ring-1 ring-black/5 dark:ring-white/10">
-              {strings.auth.badge}
-            </span>
-
-            <h1 className="mt-4 text-[32px] font-bold leading-[1.12] tracking-tight text-[var(--color-text)] sm:text-[44px]">
+      <main className="mx-auto w-full max-w-6xl px-4 sm:px-6 lg:px-8">
+        {/* First screen: Left-aligned text & controls on PC; title, button & code field above visual on iPhone */}
+        <section className="grid items-center gap-8 pb-12 pt-6 sm:pt-10 lg:grid-cols-12 lg:gap-12 lg:py-16">
+          <div className="text-left lg:col-span-5">
+            <h1 className="text-[32px] font-bold leading-[1.12] tracking-tight text-[var(--color-text)] sm:text-[42px]">
               {strings.auth.heroTitle}
             </h1>
-            <p className="mt-3 max-w-xl text-[16px] leading-relaxed text-[var(--color-text-muted)] sm:text-[18px]">
+            <p className="mt-4 max-w-lg text-[16px] leading-relaxed text-[var(--color-text-muted)] sm:text-[18px]">
               {strings.auth.subheadline}
             </p>
 
-            {/* Primary Hero CTAs */}
-            <div className="mt-6 flex flex-wrap items-center gap-3">
-              <Button
-                type="button"
-                variant="primary"
-                onClick={() => selectModeAndFocus('signup')}
-                className="min-h-[46px] px-5 text-[15px]"
-              >
-                {strings.auth.signupTab}
-              </Button>
-              <Button
-                type="button"
-                variant="secondary"
-                onClick={() => selectModeAndFocus('login')}
-                className="min-h-[46px] px-5 text-[15px]"
-              >
-                {strings.auth.loginTab}
-              </Button>
-            </div>
-
-            <div className="mt-7 hidden w-full gap-3.5 sm:grid sm:grid-cols-3 lg:grid-cols-1">
-              {FEATURES.map(({ icon: Icon, title, body }) => (
-                <div
-                  key={title}
-                  className="flex items-start gap-3.5 rounded-[16px] bg-[var(--color-surface)]/80 p-3.5 ring-1 ring-black/5 backdrop-blur-xs dark:ring-white/10"
-                >
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[12px] bg-[var(--color-cobalt)]/10 text-[var(--color-cobalt)]">
-                    <Icon className="h-5 w-5" />
-                  </div>
-                  <div className="min-w-0">
-                    <h2 className="text-[15px] font-semibold text-[var(--color-text)]">
-                      {title}
-                    </h2>
-                    <p className="mt-0.5 text-[13px] leading-snug text-[var(--color-text-muted)]">
-                      {body}
-                    </p>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </section>
-
-          {/* Auth card */}
-          <section
-            ref={authCardRef}
-            className="animate-meety-fade-up lg:col-span-5"
-            style={{ animationDelay: '70ms' }}
-          >
-            <Card className="overflow-hidden rounded-[22px] p-5 shadow-lg shadow-black/[0.04] ring-1 ring-black/5 sm:p-6 dark:ring-white/10">
-              <MeetingStagePreview />
-
-              {/* Log in / Sign up segmented toggle */}
-              <div
-                role="tablist"
-                aria-label="Account mode"
-                className="mt-5 grid grid-cols-2 gap-1 rounded-full bg-[var(--color-surface-subtle)] p-1"
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={isLogin}
-                  onClick={() => {
-                    setMode('login');
-                    setError(null);
-                  }}
-                  className={`min-h-[40px] cursor-pointer rounded-full text-[14px] font-semibold transition-all duration-200 ${
-                    isLogin
-                      ? 'bg-[var(--color-surface)] text-[var(--color-text)] shadow-xs'
-                      : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
-                  }`}
-                >
-                  {strings.auth.loginTab}
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={!isLogin}
-                  onClick={() => {
-                    setMode('signup');
-                    setError(null);
-                  }}
-                  className={`min-h-[40px] cursor-pointer rounded-full text-[14px] font-semibold transition-all duration-200 ${
-                    !isLogin
-                      ? 'bg-[var(--color-surface)] text-[var(--color-text)] shadow-xs'
-                      : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
-                  }`}
-                >
-                  {strings.auth.signupTab}
-                </button>
-              </div>
-
-              <div className="mt-4">
-                <h2 className="text-[20px] font-semibold tracking-tight text-[var(--color-text)]">
-                  {isLogin ? strings.auth.loginTitle : strings.auth.signupTitle}
-                </h2>
-                <p className="mt-1 text-[14px] leading-relaxed text-[var(--color-text-muted)]">
-                  {isLogin
-                    ? strings.auth.loginSubtitle
-                    : strings.auth.signupSubtitle}
+            {configMissing ? (
+              <div className="mt-6 rounded-[14px] bg-[var(--color-surface)] p-4 text-[15px]">
+                <p className="font-medium">{strings.common.missingConfigTitle}</p>
+                <p className="mt-1 text-[13px] text-[var(--color-text-muted)]">
+                  {strings.common.missingConfigBody}
                 </p>
+                <ul className="mt-2 list-disc ps-5 text-[13px]">
+                  {missingKeys.map((key) => (
+                    <li key={key}>
+                      <code>{key}</code>
+                    </li>
+                  ))}
+                </ul>
               </div>
+            ) : (
+              <div className="mt-6 space-y-3">
+                {authError ? (
+                  <div
+                    role="alert"
+                    className="rounded-[14px] bg-[var(--color-red)] px-3.5 py-2.5 text-[14px] text-white"
+                  >
+                    {authError}
+                  </div>
+                ) : null}
 
-              {!client || missingKeys.length > 0 ? (
-                <div className="mt-4 w-full rounded-[14px] bg-[var(--color-surface-subtle)] p-4 text-[15px]">
-                  <p className="font-medium">{strings.common.missingConfigTitle}</p>
-                  <p className="mt-1 text-[13px] text-[var(--color-text-muted)]">
-                    {strings.common.missingConfigBody}
-                  </p>
-                  <ul className="mt-2 list-disc ps-5 text-[13px]">
-                    {missingKeys.map((key) => (
-                      <li key={key}>
-                        <code>{key}</code>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ) : (
-                <div className="mt-5 flex w-full flex-col gap-3">
-                  {error ? (
-                    <div
-                      role="alert"
-                      className="rounded-[14px] bg-[var(--color-red)] px-3.5 py-2.5 text-[14px] text-white"
-                    >
-                      {error}
-                    </div>
-                  ) : null}
-
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-stretch">
                   <Button
                     type="button"
-                    onClick={handleGoogleAuth}
-                    disabled={loading}
-                    className="min-h-[48px] w-full gap-2.5 text-[15px] shadow-sm transition-transform duration-200 active:scale-[0.99]"
+                    variant="primary"
+                    disabled={signingIn}
+                    onClick={() => void startGoogleSignIn('start-meeting')}
+                    className="min-h-[46px] shrink-0 px-5 text-[15px]"
                   >
-                    <GoogleMark />
-                    <span>
-                      {loading
-                        ? strings.auth.signingIn
-                        : isLogin
-                          ? strings.auth.continueWithGoogleLogin
-                          : strings.auth.continueWithGoogleSignup}
-                    </span>
+                    {signingIn
+                      ? strings.auth.signingIn
+                      : strings.auth.startMeeting}
                   </Button>
-                </div>
-              )}
 
-              <div className="mt-4 flex items-center justify-center gap-2 border-t border-black/5 pt-3.5 text-[12px] text-[var(--color-text-muted)] dark:border-white/10">
-                <Smartphone className="h-3.5 w-3.5 shrink-0" />
-                <span>{strings.auth.worksOnNote}</span>
+                  <form
+                    onSubmit={handleJoinSubmit}
+                    noValidate
+                    className="flex min-w-0 flex-1 items-stretch gap-2"
+                  >
+                    <input
+                      type="text"
+                      value={codeInput}
+                      onChange={(e) => {
+                        setCodeInput(e.target.value);
+                        if (codeError) setCodeError(null);
+                      }}
+                      placeholder={strings.auth.codePlaceholder}
+                      aria-label={strings.auth.codePlaceholder}
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      className="min-h-[46px] min-w-0 flex-1 rounded-[14px] border border-black/15 bg-[var(--color-surface)] px-3.5 text-[16px] text-[var(--color-text)] placeholder:text-[var(--color-text-muted)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-cobalt)] dark:border-white/15"
+                    />
+                    <Button
+                      type="submit"
+                      variant="secondary"
+                      className="min-h-[46px] shrink-0 px-4 text-[15px]"
+                    >
+                      {strings.auth.joinButton}
+                    </Button>
+                  </form>
+                </div>
+
+                {codeError ? (
+                  <p
+                    role="alert"
+                    className="text-[14px] font-medium text-[var(--color-red)]"
+                  >
+                    {codeError}
+                  </p>
+                ) : null}
               </div>
-            </Card>
+            )}
+          </div>
 
-            {/* Compact feature strip for small mobile screens */}
-            <div className="mt-4 grid gap-2.5 sm:hidden">
-              {FEATURES.map(({ icon: Icon, title, body }) => (
-                <div
-                  key={title}
-                  className="flex items-start gap-3 rounded-[14px] bg-[var(--color-surface)]/80 p-3 ring-1 ring-black/5 dark:ring-white/10"
-                >
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-[var(--color-cobalt)]/10 text-[var(--color-cobalt)]">
-                    <Icon className="h-4 w-4" />
-                  </div>
-                  <div className="min-w-0">
-                    <h2 className="text-[14px] font-semibold text-[var(--color-text)]">
-                      {title}
-                    </h2>
-                    <p className="mt-0.5 text-[12px] leading-snug text-[var(--color-text-muted)]">
-                      {body}
-                    </p>
-                  </div>
-                </div>
-              ))}
+          <div className="lg:col-span-7">
+            <HeroMeetingVisual />
+          </div>
+        </section>
+
+        {/* Three short parts, each with a real piece of the interface */}
+        <section
+          aria-label="How Meety works"
+          className="space-y-10 border-t border-black/10 py-12 dark:border-white/10"
+        >
+          <div className="grid items-center gap-6 md:grid-cols-12 md:gap-10">
+            <div className="text-left md:col-span-5">
+              <h2 className="text-[22px] font-semibold tracking-tight text-[var(--color-text)]">
+                {strings.auth.shareTitle}
+              </h2>
+              <p className="mt-2 text-[16px] leading-relaxed text-[var(--color-text-muted)]">
+                {strings.auth.shareBody}
+              </p>
             </div>
-          </section>
-        </div>
+            <div className="md:col-span-7">
+              <ScreenShareSnippet />
+            </div>
+          </div>
+
+          <div className="grid items-center gap-6 md:grid-cols-12 md:gap-10">
+            <div className="text-left md:col-span-5">
+              <h2 className="text-[22px] font-semibold tracking-tight text-[var(--color-text)]">
+                {strings.auth.inviteTitle}
+              </h2>
+              <p className="mt-2 text-[16px] leading-relaxed text-[var(--color-text-muted)]">
+                {strings.auth.inviteBody}
+              </p>
+            </div>
+            <div className="md:col-span-7">
+              <LobbyInviteSnippet />
+            </div>
+          </div>
+
+          <div className="grid items-center gap-6 md:grid-cols-12 md:gap-10">
+            <div className="text-left md:col-span-5">
+              <h2 className="text-[22px] font-semibold tracking-tight text-[var(--color-text)]">
+                {strings.auth.devicesTitle}
+              </h2>
+              <p className="mt-2 text-[16px] leading-relaxed text-[var(--color-text-muted)]">
+                {strings.auth.devicesBody}
+              </p>
+            </div>
+            <div className="md:col-span-7">
+              <DevicesSnippet />
+            </div>
+          </div>
+        </section>
+
+        {/* Final line */}
+        <section className="flex flex-col items-start justify-between gap-4 border-t border-black/10 py-12 sm:flex-row sm:items-center dark:border-white/10">
+          <h2 className="text-[24px] font-semibold tracking-tight text-[var(--color-text)]">
+            {strings.auth.finalCtaTitle}
+          </h2>
+          {!configMissing ? (
+            <Button
+              type="button"
+              variant="primary"
+              disabled={signingIn}
+              onClick={() => void startGoogleSignIn('start-meeting')}
+              className="min-h-[46px] px-6 text-[15px]"
+            >
+              {signingIn ? strings.auth.signingIn : strings.auth.startMeeting}
+            </Button>
+          ) : null}
+        </section>
       </main>
+
+      {/* Footer: only links to pages/anchors that exist */}
+      <footer className="mx-auto flex w-full max-w-6xl items-center justify-between gap-4 border-t border-black/10 px-4 py-6 text-[14px] text-[var(--color-text-muted)] sm:px-6 lg:px-8 dark:border-white/10">
+        <span>{strings.appName}</span>
+        <div className="flex items-center gap-4">
+          <a
+            href="#top"
+            className="inline-flex min-h-[44px] items-center rounded-[10px] px-2 hover:text-[var(--color-text)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-cobalt)]"
+          >
+            Top
+          </a>
+          {!configMissing ? (
+            <button
+              type="button"
+              disabled={signingIn}
+              onClick={() => void startGoogleSignIn()}
+              className="inline-flex min-h-[44px] cursor-pointer items-center rounded-[10px] px-2 font-medium text-[var(--color-text)] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-cobalt)]"
+            >
+              {strings.auth.signInButton}
+            </button>
+          ) : null}
+        </div>
+      </footer>
     </div>
   );
 }

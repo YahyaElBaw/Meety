@@ -1,8 +1,18 @@
-import { Suspense, lazy } from 'react';
+import { Suspense, lazy, useEffect, useRef } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import {
+  BrowserRouter,
+  Navigate,
+  Route,
+  Routes,
+  useNavigate,
+} from 'react-router-dom';
 import { ProfileSetupPage } from './features/auth/ProfileSetupPage';
-import { SignInPage } from './features/auth/SignInPage';
+import {
+  POST_SIGNIN_INTENT_KEY,
+  SignInPage,
+} from './features/auth/SignInPage';
+import { invokeAuthedApi } from './features/auth/supabase';
 import { useAuth } from './features/auth/useAuth';
 import { AppShell } from './ui/AppShell';
 import { Card } from './ui/Card';
@@ -22,6 +32,8 @@ const PreJoinPage = lazy(() =>
 const queryClient = new QueryClient();
 
 function AuthenticatedApp({ children }: { children?: React.ReactNode }) {
+  const navigate = useNavigate();
+  const intentHandledRef = useRef(false);
   const {
     session,
     sessionReady,
@@ -29,6 +41,43 @@ function AuthenticatedApp({ children }: { children?: React.ReactNode }) {
     profileLoading,
     refetchProfile,
   } = useAuth();
+
+  useEffect(() => {
+    if (children || !session || !profile?.username || intentHandledRef.current) {
+      return;
+    }
+    let intent: string | null = null;
+    try {
+      intent = window.sessionStorage.getItem(POST_SIGNIN_INTENT_KEY);
+      if (intent) {
+        window.sessionStorage.removeItem(POST_SIGNIN_INTENT_KEY);
+      }
+    } catch {
+      return;
+    }
+    if (intent !== 'start-meeting') return;
+
+    intentHandledRef.current = true;
+    void invokeAuthedApi<{ meeting: { code?: string; slug: string } }>(
+      'meetings-api',
+      {
+        action: 'create',
+        title: 'Instant meeting',
+        lobbyEnabled: true,
+        instant: true,
+      },
+      session.access_token,
+    )
+      .then((res) => {
+        const code = res.meeting.code ?? res.meeting.slug;
+        if (code) {
+          navigate(`/m/${code}`, { replace: true });
+        }
+      })
+      .catch(() => {
+        // Stay on Meet home if instant creation fails
+      });
+  }, [children, navigate, profile?.username, session]);
 
   if (!sessionReady || (session && profileLoading)) {
     return (
