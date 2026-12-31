@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   getNotificationSoundPreference,
   playNotificationChime,
@@ -36,7 +36,65 @@ export function SettingsView({ profile }: SettingsViewProps) {
   const [notifSound, setNotifSound] = useState<NotificationSoundPreset>(() =>
     getNotificationSoundPreference(),
   );
+  const [mediaPerm, setMediaPerm] = useState<'granted' | 'prompt' | 'denied'>(() => {
+    try {
+      return window.localStorage.getItem('meety-media-permission-granted') === '1'
+        ? 'granted'
+        : 'prompt';
+    } catch {
+      return 'prompt';
+    }
+  });
+  const [mediaPermBusy, setMediaPermBusy] = useState(false);
+  const [mediaPermError, setMediaPermError] = useState<string | null>(null);
   const client = getSupabaseClient();
+
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !navigator.permissions?.query) return;
+    let active = true;
+    void Promise.all([
+      navigator.permissions.query({ name: 'microphone' as PermissionName }).catch(() => null),
+      navigator.permissions.query({ name: 'camera' as PermissionName }).catch(() => null),
+    ]).then(([mic, cam]) => {
+      if (!active) return;
+      if (mic?.state === 'denied' || cam?.state === 'denied') {
+        setMediaPerm('denied');
+      } else if (mic?.state === 'granted' && cam?.state === 'granted') {
+        setMediaPerm('granted');
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleAllowMediaOnce = async () => {
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      return;
+    }
+    setMediaPermError(null);
+    setMediaPermBusy(true);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: true,
+        video: true,
+      });
+      stream.getTracks().forEach((t) => t.stop());
+      setMediaPerm('granted');
+      try {
+        window.localStorage.setItem('meety-media-permission-granted', '1');
+      } catch {
+        // Ignore storage errors
+      }
+    } catch {
+      setMediaPerm('denied');
+      setMediaPermError(
+        'Permission was blocked. Allow Camera and Microphone in your browser site settings.',
+      );
+    } finally {
+      setMediaPermBusy(false);
+    }
+  };
 
   const handleSignOut = async () => {
     if (!client) return;
@@ -95,6 +153,49 @@ export function SettingsView({ profile }: SettingsViewProps) {
       </Card>
 
       <NotificationsAndInstallCard />
+
+      <Card className="flex flex-col gap-3">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[13px] font-medium text-[var(--color-text-muted)]">
+            Camera &amp; microphone
+          </span>
+          <span
+            className={`text-[12px] font-semibold ${
+              mediaPerm === 'granted'
+                ? 'text-[var(--color-green)]'
+                : mediaPerm === 'denied'
+                  ? 'text-[var(--color-red)]'
+                  : 'text-[var(--color-text-muted)]'
+            }`}
+          >
+            {mediaPerm === 'granted'
+              ? 'Allowed'
+              : mediaPerm === 'denied'
+                ? 'Blocked'
+                : 'Not set'}
+          </span>
+        </div>
+        {mediaPermError ? (
+          <p role="alert" className="text-[13px] text-[var(--color-red)]">
+            {mediaPermError}
+          </p>
+        ) : null}
+        <Button
+          type="button"
+          variant={mediaPerm === 'granted' ? 'secondary' : 'primary'}
+          disabled={mediaPermBusy}
+          onClick={() => void handleAllowMediaOnce()}
+        >
+          {mediaPermBusy
+            ? 'Checking…'
+            : mediaPerm === 'granted'
+              ? 'Re-check camera & mic permission'
+              : 'Allow camera & mic once'}
+        </Button>
+        <p className="text-[12px] text-[var(--color-text-muted)]">
+          On iPhone, set Settings → Safari → Camera &amp; Microphone to Allow so it never asks again.
+        </p>
+      </Card>
 
       <Card className="flex flex-col gap-3">
         <span className="text-[13px] font-medium text-[var(--color-text-muted)]">

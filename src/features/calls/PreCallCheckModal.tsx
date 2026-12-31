@@ -19,6 +19,33 @@ interface PreCallCheckModalProps {
   onConfirm: (devices: SelectedDevices) => void;
 }
 
+const MEDIA_DEVICES_KEY = 'meety-media-devices-v1';
+
+function readSavedDevices(): {
+  audioInputId: string;
+  videoInputId: string;
+  audioOutputId: string;
+} {
+  try {
+    const raw = window.localStorage.getItem(MEDIA_DEVICES_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<{
+        audioInputId: string;
+        videoInputId: string;
+        audioOutputId: string;
+      }>;
+      return {
+        audioInputId: parsed.audioInputId ?? '',
+        videoInputId: parsed.videoInputId ?? '',
+        audioOutputId: parsed.audioOutputId ?? '',
+      };
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return { audioInputId: '', videoInputId: '', audioOutputId: '' };
+}
+
 export function PreCallCheckModal({
   target,
   starting,
@@ -30,9 +57,21 @@ export function PreCallCheckModal({
   const [mics, setMics] = useState<MediaDeviceInfo[]>([]);
   const [cams, setCams] = useState<MediaDeviceInfo[]>([]);
   const [speakers, setSpeakers] = useState<MediaDeviceInfo[]>([]);
-  const [audioInputId, setAudioInputId] = useState('');
-  const [videoInputId, setVideoInputId] = useState('');
-  const [audioOutputId, setAudioOutputId] = useState('');
+  const [savedDevices] = useState(readSavedDevices);
+  const [audioInputId, setAudioInputId] = useState(savedDevices.audioInputId);
+  const [videoInputId, setVideoInputId] = useState(savedDevices.videoInputId);
+  const [audioOutputId, setAudioOutputId] = useState(savedDevices.audioOutputId);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        MEDIA_DEVICES_KEY,
+        JSON.stringify({ audioInputId, videoInputId, audioOutputId }),
+      );
+    } catch {
+      // Ignore storage errors
+    }
+  }, [audioInputId, videoInputId, audioOutputId]);
   const [micLevel, setMicLevel] = useState(0);
   const [permError, setPermError] = useState<string | null>(null);
 
@@ -99,6 +138,12 @@ export function PreCallCheckModal({
         if (cancelled) {
           stream.getTracks().forEach((t) => t.stop());
           return;
+        }
+
+        try {
+          window.localStorage.setItem('meety-media-permission-granted', '1');
+        } catch {
+          // Ignore storage errors
         }
 
         if (target.callType === 'video' && videoRef.current) {
