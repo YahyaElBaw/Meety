@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   CalendarCheck2,
   MessageCircle,
@@ -14,6 +14,8 @@ import { BrandLogo } from '../../ui/BrandLogo';
 import { Button } from '../../ui/Button';
 import { Card } from '../../ui/Card';
 import { getPublicConfig, getSupabaseClient } from './supabase';
+
+type AuthMode = 'login' | 'signup';
 
 function GoogleMark() {
   return (
@@ -108,10 +110,18 @@ const FEATURES = [
 export function SignInPage() {
   const client = getSupabaseClient();
   const missingKeys = getMissingConfigKeys(getPublicConfig());
+  const [mode, setMode] = useState<AuthMode>('login');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const authCardRef = useRef<HTMLElement | null>(null);
 
-  const handleGoogleSignIn = async () => {
+  const selectModeAndFocus = (nextMode: AuthMode) => {
+    setMode(nextMode);
+    setError(null);
+    authCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
+
+  const handleGoogleAuth = async () => {
     if (!client) return;
     setError(null);
     setLoading(true);
@@ -130,41 +140,83 @@ export function SignInPage() {
     }
   };
 
+  const isLogin = mode === 'login';
+
   return (
     <div
       className="relative h-[100dvh] overflow-y-auto overflow-x-hidden bg-[var(--color-bg)]"
       style={{
-        paddingTop: 'calc(20px + env(safe-area-inset-top))',
+        paddingTop: 'calc(16px + env(safe-area-inset-top))',
         paddingBottom: 'calc(24px + env(safe-area-inset-bottom))',
       }}
     >
       {/* Subtle ambient glow */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 top-0 h-[420px] opacity-60"
+        className="pointer-events-none absolute inset-x-0 top-0 h-[440px] opacity-65"
         style={{
           background:
             'radial-gradient(60% 80% at 15% 10%, rgba(43, 75, 242, 0.14), transparent 70%), radial-gradient(50% 70% at 85% 20%, rgba(255, 180, 46, 0.10), transparent 70%)',
         }}
       />
 
-      <main className="relative mx-auto flex min-h-full w-full max-w-5xl flex-col justify-center px-4 sm:px-6 lg:px-8">
+      {/* Top navigation bar */}
+      <header className="relative mx-auto flex w-full max-w-5xl items-center justify-between gap-3 px-4 pb-6 sm:px-6 lg:px-8">
+        <BrandLogo variant="wordmark" />
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => selectModeAndFocus('login')}
+            className="min-h-[44px] px-4 text-[14px]"
+          >
+            {strings.auth.loginTab}
+          </Button>
+          <Button
+            type="button"
+            variant="primary"
+            onClick={() => selectModeAndFocus('signup')}
+            className="min-h-[44px] px-4 text-[14px]"
+          >
+            {strings.auth.signupTab}
+          </Button>
+        </div>
+      </header>
+
+      <main className="relative mx-auto flex w-full max-w-5xl flex-col justify-center px-4 pb-6 sm:px-6 lg:min-h-[calc(100dvh-110px)] lg:px-8">
         <div className="grid items-center gap-8 lg:grid-cols-12 lg:gap-12">
           {/* Brand & product value */}
           <section className="animate-meety-fade-up flex flex-col items-start lg:col-span-7">
-            <div className="flex w-full items-center justify-between gap-3">
-              <BrandLogo variant="wordmark" />
-              <span className="inline-flex items-center rounded-full bg-[var(--color-surface)] px-3 py-1 text-[12px] font-medium text-[var(--color-cobalt)] shadow-xs ring-1 ring-black/5 dark:ring-white/10">
-                {strings.auth.badge}
-              </span>
-            </div>
+            <span className="inline-flex items-center rounded-full bg-[var(--color-surface)] px-3.5 py-1 text-[12px] font-medium text-[var(--color-cobalt)] shadow-xs ring-1 ring-black/5 dark:ring-white/10">
+              {strings.auth.badge}
+            </span>
 
-            <h1 className="mt-6 text-[32px] font-bold leading-[1.12] tracking-tight text-[var(--color-text)] sm:text-[42px]">
+            <h1 className="mt-4 text-[32px] font-bold leading-[1.12] tracking-tight text-[var(--color-text)] sm:text-[44px]">
               {strings.auth.heroTitle}
             </h1>
             <p className="mt-3 max-w-xl text-[16px] leading-relaxed text-[var(--color-text-muted)] sm:text-[18px]">
               {strings.auth.subheadline}
             </p>
+
+            {/* Primary Hero CTAs */}
+            <div className="mt-6 flex flex-wrap items-center gap-3">
+              <Button
+                type="button"
+                variant="primary"
+                onClick={() => selectModeAndFocus('signup')}
+                className="min-h-[46px] px-5 text-[15px]"
+              >
+                {strings.auth.signupTab}
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => selectModeAndFocus('login')}
+                className="min-h-[46px] px-5 text-[15px]"
+              >
+                {strings.auth.loginTab}
+              </Button>
+            </div>
 
             <div className="mt-7 hidden w-full gap-3.5 sm:grid sm:grid-cols-3 lg:grid-cols-1">
               {FEATURES.map(({ icon: Icon, title, body }) => (
@@ -188,20 +240,63 @@ export function SignInPage() {
             </div>
           </section>
 
-          {/* Sign-in card */}
+          {/* Auth card */}
           <section
+            ref={authCardRef}
             className="animate-meety-fade-up lg:col-span-5"
             style={{ animationDelay: '70ms' }}
           >
             <Card className="overflow-hidden rounded-[22px] p-5 shadow-lg shadow-black/[0.04] ring-1 ring-black/5 sm:p-6 dark:ring-white/10">
               <MeetingStagePreview />
 
-              <div className="mt-5">
+              {/* Log in / Sign up segmented toggle */}
+              <div
+                role="tablist"
+                aria-label="Account mode"
+                className="mt-5 grid grid-cols-2 gap-1 rounded-full bg-[var(--color-surface-subtle)] p-1"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={isLogin}
+                  onClick={() => {
+                    setMode('login');
+                    setError(null);
+                  }}
+                  className={`min-h-[40px] cursor-pointer rounded-full text-[14px] font-semibold transition-all duration-200 ${
+                    isLogin
+                      ? 'bg-[var(--color-surface)] text-[var(--color-text)] shadow-xs'
+                      : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
+                  }`}
+                >
+                  {strings.auth.loginTab}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={!isLogin}
+                  onClick={() => {
+                    setMode('signup');
+                    setError(null);
+                  }}
+                  className={`min-h-[40px] cursor-pointer rounded-full text-[14px] font-semibold transition-all duration-200 ${
+                    !isLogin
+                      ? 'bg-[var(--color-surface)] text-[var(--color-text)] shadow-xs'
+                      : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
+                  }`}
+                >
+                  {strings.auth.signupTab}
+                </button>
+              </div>
+
+              <div className="mt-4">
                 <h2 className="text-[20px] font-semibold tracking-tight text-[var(--color-text)]">
-                  {strings.auth.signInTitle}
+                  {isLogin ? strings.auth.loginTitle : strings.auth.signupTitle}
                 </h2>
                 <p className="mt-1 text-[14px] leading-relaxed text-[var(--color-text-muted)]">
-                  {strings.auth.signInSubtitle}
+                  {isLogin
+                    ? strings.auth.loginSubtitle
+                    : strings.auth.signupSubtitle}
                 </p>
               </div>
 
@@ -232,7 +327,7 @@ export function SignInPage() {
 
                   <Button
                     type="button"
-                    onClick={handleGoogleSignIn}
+                    onClick={handleGoogleAuth}
                     disabled={loading}
                     className="min-h-[48px] w-full gap-2.5 text-[15px] shadow-sm transition-transform duration-200 active:scale-[0.99]"
                   >
@@ -240,7 +335,9 @@ export function SignInPage() {
                     <span>
                       {loading
                         ? strings.auth.signingIn
-                        : strings.auth.continueWithGoogle}
+                        : isLogin
+                          ? strings.auth.continueWithGoogleLogin
+                          : strings.auth.continueWithGoogleSignup}
                     </span>
                   </Button>
                 </div>
