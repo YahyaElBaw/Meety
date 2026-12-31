@@ -33,6 +33,7 @@ import {
   MonitorOff,
   MoreHorizontal,
   PhoneOff,
+  Send,
   Sparkles,
   Video,
   VideoOff,
@@ -42,10 +43,11 @@ import {
 import { motion } from 'motion/react';
 import { getGroupGridClass } from '../../core/callLayout';
 import type { ActiveCallInfo } from '../../core/callStateMachine';
-import type { ConversationSummary } from '../../core/chatTypes';
+import type { ChatMessage, ConversationSummary } from '../../core/chatTypes';
 import { buildRoomOptions, buildScreenShareOptions } from '../../core/mediaConfig';
 import { strings } from '../../strings/en';
 import { Avatar } from '../../ui/Avatar';
+import { getSupabaseClient, invokeAuthedApi } from '../auth/supabase';
 import { ConversationView } from '../chat/ConversationView';
 import type { SelectedDevices } from './callStore';
 import { useWakeLock } from './useWakeLock';
@@ -183,6 +185,11 @@ function ActiveCallStage({
   );
   const [mediaAnnouncement, setMediaAnnouncement] = useState('');
   const [chatOpen, setChatOpen] = useState(false);
+  const [quickReply, setQuickReply] = useState('');
+  const [sendingQuickReply, setSendingQuickReply] = useState(false);
+  const [floatingBubbles, setFloatingBubbles] = useState<
+    Array<{ id: string; senderName: string; body: string }>
+  >([]);
   const [raisedHands, setRaisedHands] = useState<Record<string, boolean>>({});
   const [blurEnabled, setBlurEnabled] = useState(false);
   const [videoShareMode, setVideoShareMode] = useState(false);
@@ -209,6 +216,83 @@ function ActiveCallStage({
   }, []);
 
   useWakeLock(status === 'active' || status === 'reconnecting');
+
+  const pushBubble = useCallback(
+    (id: string, senderName: string, body: string) => {
+      setFloatingBubbles((prev) => {
+        if (prev.some((b) => b.id === id)) return prev;
+        return [...prev.slice(-2), { id, senderName, body }];
+      });
+      window.setTimeout(() => {
+        setFloatingBubbles((prev) => prev.filter((b) => b.id !== id));
+      }, 5000);
+    },
+    [],
+  );
+
+  // Listen for live chat messages during the call to display floating bubbles
+  useEffect(() => {
+    const client = getSupabaseClient();
+    if (!client || !conversation?.id) return;
+
+    const channel = client.channel(`chat:${conversation.id}`, {
+      config: { broadcast: { self: false } },
+    });
+
+    channel
+      .on('broadcast', { event: 'new_message' }, ({ payload }) => {
+        const msg = payload as ChatMessage;
+        const text =
+          msg.body ||
+          (msg.kind === 'image'
+            ? 'Sent an image'
+            : msg.kind === 'video'
+              ? 'Sent a video'
+              : msg.attachment?.fileName || 'Sent a file');
+        const sender = conversation.members.find((m) => m.id === msg.senderId);
+        const senderName =
+          msg.senderId === currentUserId
+            ? strings.calls.youLabel
+            : sender?.displayName || sender?.username || 'Message';
+        pushBubble(msg.id, senderName, text);
+      })
+      .subscribe();
+
+    return () => {
+      void client.removeChannel(channel);
+    };
+  }, [conversation, currentUserId, pushBubble]);
+
+  const handleSendQuickReply = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const text = quickReply.trim();
+    if (!text || !conversation?.id || sendingQuickReply) return;
+    setSendingQuickReply(true);
+    setQuickReply('');
+
+    try {
+      const res = await invokeAuthedApi<{ message: ChatMessage }>('chat-api', {
+        action: 'sendMessage',
+        conversationId: conversation.id,
+        kind: 'text',
+        body: text,
+        clientId: crypto.randomUUID(),
+      });
+      pushBubble(res.message.id, strings.calls.youLabel, text);
+
+      const client = getSupabaseClient();
+      if (client) {
+        const ch = client.channel(`chat:${conversation.id}`);
+        void ch.send({
+          type: 'broadcast',
+          event: 'new_message',
+          payload: res.message,
+        });
+      }
+    } finally {
+      setSendingQuickReply(false);
+    }
+  };
 
   // If caller is still in 'outgoing' when a remote participant joins, mark call active
   useEffect(() => {
@@ -683,24 +767,31 @@ function ActiveCallStage({
               })}
             </div>
           )}
+
+          {/* Floating message bubbles over video / shared screen */}
+          {floatingBubbles.length > 0 ? (
+            <div
+              aria-live="polite"
+              className="pointer-events-none absolute bottom-3 start-3 z-20 flex max-w-[80%] flex-col gap-1.5 sm:max-w-sm"
+            >
+              {floatingBubbles.map((b) => (
+                <div
+                  key={b.id}
+                  className="rounded-[18px] bg-black/70 px-3.5 py-2 text-[14px] text-white backdrop-blur-sm"
+                >
+                  <span className="font-semibold text-[var(--color-mango)]">
+                    {b.senderName}:{' '}
+                  </span>
+                  <span>{b.body}</span>
+                </div>
+              ))}
+            </div>
+          ) : null}
         </div>
 
-        {/* In-call chat panel */}
+        {/* Desktop in-call chat side drawer */}
         {chatOpen && conversation ? (
-          <div className="fixed inset-0 z-50 flex flex-col bg-[var(--color-bg)] text-[var(--color-text)] lg:static lg:z-auto lg:w-80 lg:overflow-hidden lg:rounded-[14px]">
-            <div className="flex items-center justify-between bg-[var(--color-surface)] px-4 py-2 lg:hidden">
-              <span className="text-[15px] font-semibold">
-                {strings.calls.chatButton}
-              </span>
-              <button
-                type="button"
-                onClick={() => setChatOpen(false)}
-                aria-label={strings.common.cancel}
-                className="flex h-10 w-10 items-center justify-center rounded-full"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
+          <div className="hidden lg:flex lg:w-80 lg:flex-col lg:overflow-hidden lg:rounded-[14px] lg:bg-[var(--color-bg)] lg:text-[var(--color-text)]">
             <div className="min-h-0 flex-1">
               <ConversationView
                 conversation={conversation}
@@ -712,6 +803,39 @@ function ActiveCallStage({
           </div>
         ) : null}
       </main>
+
+      {/* Mobile quick-reply input bar (keeps video / shared screen visible above) */}
+      {chatOpen && conversation ? (
+        <form
+          onSubmit={handleSendQuickReply}
+          className="mx-4 mb-2 flex items-center gap-2 rounded-full bg-[var(--color-stage-surface)] p-1.5 lg:hidden"
+        >
+          <input
+            type="text"
+            value={quickReply}
+            onChange={(e) => setQuickReply(e.target.value)}
+            placeholder={strings.chat.messagePlaceholder}
+            autoFocus
+            className="min-h-[40px] flex-1 bg-transparent px-3 text-[16px] text-white placeholder:text-[var(--color-stage-muted)] focus:outline-none"
+          />
+          <button
+            type="submit"
+            disabled={!quickReply.trim() || sendingQuickReply}
+            aria-label={strings.chat.send}
+            className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--color-cobalt)] text-white disabled:opacity-50"
+          >
+            <Send className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setChatOpen(false)}
+            aria-label={strings.common.cancel}
+            className="flex h-10 w-10 items-center justify-center rounded-full text-[var(--color-stage-muted)]"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </form>
+      ) : null}
 
       {/* Controls bar: Microphone, Camera, Share screen, Chat, More, End */}
       <footer
