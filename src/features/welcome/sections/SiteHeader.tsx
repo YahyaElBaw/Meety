@@ -1,9 +1,17 @@
 import { useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
-import { Menu, X } from 'lucide-react';
+import { Globe, Menu, Monitor, Moon, Sun, X } from 'lucide-react';
+import {
+  type LanguagePreference,
+  useLanguageStore,
+} from '../../../core/i18n/langStore';
 import { strings } from '../../../strings/en';
 import { useWelcomeStrings } from '../../../strings/welcomeTranslations';
 import { BrandLogo } from '../../../ui/BrandLogo';
+import {
+  type ThemePreference,
+  useThemeStore,
+} from '../../settings/themeStore';
 import { LanguageSwitch } from '../components/LanguageSwitch';
 import { ThemeSwitch } from '../components/ThemeSwitch';
 import { WelcomeButton } from '../components/WelcomeButton';
@@ -27,6 +35,21 @@ export function SiteHeader({
 }: SiteHeaderProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const t = useWelcomeStrings();
+  const { theme, setTheme } = useThemeStore();
+  const { language, setLanguage } = useLanguageStore();
+
+  const nextThemeMap: Record<ThemePreference, ThemePreference> = {
+    system: 'light',
+    light: 'dark',
+    dark: 'system',
+  };
+  const ThemeIcon = theme === 'light' ? Sun : theme === 'dark' ? Moon : Monitor;
+  const themeText =
+    theme === 'light'
+      ? t.themeLight
+      : theme === 'dark'
+        ? t.themeDark
+        : t.themeSystem;
 
   const navItems = [
     { id: 'features', label: t.navFeatures },
@@ -80,7 +103,33 @@ export function SiteHeader({
           ))}
         </nav>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 sm:gap-2">
+          <button
+            type="button"
+            onClick={() => setTheme(nextThemeMap[theme])}
+            aria-label={`${t.themeLabel}: ${themeText}`}
+            title={`${t.themeLabel}: ${themeText}`}
+            className="inline-flex h-[44px] w-[44px] cursor-pointer items-center justify-center rounded-[12px] text-[var(--color-welcome-text-secondary)] hover:bg-[var(--color-welcome-bg-soft)] hover:text-[var(--color-welcome-text)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-cobalt)]"
+          >
+            <ThemeIcon className="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
+          </button>
+
+          <label className="hidden min-h-[44px] items-center gap-1.5 rounded-[12px] px-2.5 text-[14px] font-medium text-[var(--color-welcome-text-secondary)] hover:bg-[var(--color-welcome-bg-soft)] hover:text-[var(--color-welcome-text)] focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[var(--color-cobalt)] sm:inline-flex">
+            <Globe className="h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+            <span className="sr-only">{t.langLabel}</span>
+            <select
+              value={language}
+              onChange={(e) => setLanguage(e.target.value as LanguagePreference)}
+              aria-label={t.langLabel}
+              className="cursor-pointer bg-transparent text-[14px] text-[var(--color-welcome-text)] focus:outline-none"
+            >
+              <option value="system">{t.langSystem}</option>
+              <option value="en">EN</option>
+              <option value="fr">FR</option>
+              <option value="ar">AR</option>
+            </select>
+          </label>
+
           <WelcomeButton
             type="button"
             variant="quiet"
