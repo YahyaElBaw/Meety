@@ -1,5 +1,6 @@
 import { z } from 'npm:zod@3';
 import { AuthError, getServiceSupabase, requireUser } from '../_shared/auth.ts';
+import { broadcastToTopic, broadcastToUser } from '../_shared/callHelpers.ts';
 import { corsHeaders, isOriginAllowed, jsonResponse } from '../_shared/cors.ts';
 import { getMongoDb } from '../_shared/mongo.ts';
 import { sendWebPushToUser } from '../_shared/push.ts';
@@ -417,16 +418,34 @@ Deno.serve(async (req: Request) => {
       const senderProfile = await profiles.findOne({ _id: user.userId });
       const senderName = senderProfile?.displayName || user.fullName || 'New message';
       const recipients = conv.memberIds.filter((id) => id !== user.userId);
-      await Promise.all(
-        recipients.map((recipientId) =>
-          sendWebPushToUser(db, recipientId, {
+      const messagePayload = {
+        id: doc._id,
+        conversationId: doc.conversationId,
+        senderId: doc.senderId,
+        kind: doc.kind,
+        body: doc.body ?? null,
+        clientId: doc.clientId ?? null,
+        attachment: doc.attachment ?? null,
+        createdAt: doc.createdAt,
+      };
+
+      await Promise.all([
+        broadcastToTopic(`chat:${conv._id}`, 'new_message', messagePayload),
+        ...recipients.map(async (recipientId) => {
+          await broadcastToUser(recipientId, 'chat_notify', {
+            conversationId: conv._id,
+            senderId: user.userId,
+            senderName,
+            preview,
+          });
+          await sendWebPushToUser(db, recipientId, {
             title: senderName,
             body: preview,
             url: `/?chat=${conv._id}`,
             tag: `chat-${conv._id}`,
-          }),
-        ),
-      );
+          });
+        }),
+      ]);
 
       return jsonResponse(
         {

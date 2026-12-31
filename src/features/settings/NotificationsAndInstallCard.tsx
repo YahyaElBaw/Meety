@@ -144,15 +144,27 @@ export function NotificationsAndInstallCard() {
           <p className="text-[14px] text-[var(--color-green)]">
             {strings.settings.notificationsEnabled}
           </p>
-          <Button
-            type="button"
-            variant="secondary"
-            disabled={busy}
-            onClick={handleDisable}
-          >
-            <BellOff className="h-4 w-4" aria-hidden="true" />
-            <span>{strings.settings.disableNotifications}</span>
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={busy}
+              onClick={() =>
+                void invokeAuthedApi('push-subscribe', { action: 'test' })
+              }
+            >
+              <span>Test notification</span>
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={busy}
+              onClick={handleDisable}
+            >
+              <BellOff className="h-4 w-4" aria-hidden="true" />
+              <span>{strings.settings.disableNotifications}</span>
+            </Button>
+          </div>
         </>
       ) : (
         <Button

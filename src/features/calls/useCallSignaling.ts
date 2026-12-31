@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { ActiveCallInfo, CallType } from '../../core/callStateMachine';
+import { playNotificationChime } from '../../core/notificationSound';
 import { getSupabaseClient, invokeAuthedApi } from '../auth/supabase';
 import { useCallStore } from './callStore';
 
@@ -86,6 +87,10 @@ export function useCallSignaling(userId: string | null) {
           resetCall();
         }
         void queryClient.invalidateQueries({ queryKey: ['calls-history'] });
+        void queryClient.invalidateQueries({ queryKey: ['conversations'] });
+      })
+      .on('broadcast', { event: 'chat_notify' }, () => {
+        playNotificationChime();
         void queryClient.invalidateQueries({ queryKey: ['conversations'] });
       })
       .subscribe();

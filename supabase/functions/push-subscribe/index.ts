@@ -2,7 +2,7 @@ import { z } from 'npm:zod@3';
 import { AuthError, requireUser } from '../_shared/auth.ts';
 import { corsHeaders, isOriginAllowed, jsonResponse } from '../_shared/cors.ts';
 import { getMongoDb } from '../_shared/mongo.ts';
-import type { PushSubscriptionDoc } from '../_shared/push.ts';
+import { sendWebPushToUser, type PushSubscriptionDoc } from '../_shared/push.ts';
 
 const Schema = z.discriminatedUnion('action', [
   z.object({
@@ -16,6 +16,7 @@ const Schema = z.discriminatedUnion('action', [
     action: z.literal('unsubscribe'),
     endpoint: z.string().url().max(2000),
   }),
+  z.object({ action: z.literal('test') }),
 ]);
 
 Deno.serve(async (req: Request) => {
@@ -40,6 +41,16 @@ Deno.serve(async (req: Request) => {
 
     const db = await getMongoDb();
     const col = db.collection<PushSubscriptionDoc>('push_subscriptions');
+
+    if (parsed.data.action === 'test') {
+      await sendWebPushToUser(db, user.userId, {
+        title: 'Meety',
+        body: 'Notifications are working on this device.',
+        url: '/',
+        tag: 'meety-test',
+      });
+      return jsonResponse({ ok: true }, 200, origin);
+    }
 
     if (parsed.data.action === 'unsubscribe') {
       await col.deleteOne({

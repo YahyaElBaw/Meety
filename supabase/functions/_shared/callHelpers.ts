@@ -52,8 +52,8 @@ export async function issueLivekitToken(
   return { token: await at.toJwt(), url: livekitUrl };
 }
 
-export async function broadcastToUser(
-  userId: string,
+export async function broadcastToTopic(
+  topic: string,
   event: string,
   payload: Record<string, unknown>,
 ): Promise<void> {
@@ -69,15 +69,17 @@ export async function broadcastToUser(
       Authorization: `Bearer ${serviceKey}`,
     },
     body: JSON.stringify({
-      messages: [
-        {
-          topic: `user:${userId}`,
-          event,
-          payload,
-        },
-      ],
+      messages: [{ topic, event, payload }],
     }),
   }).catch(() => {});
+}
+
+export async function broadcastToUser(
+  userId: string,
+  event: string,
+  payload: Record<string, unknown>,
+): Promise<void> {
+  return broadcastToTopic(`user:${userId}`, event, payload);
 }
 
 export function formatCallDuration(seconds: number): string {

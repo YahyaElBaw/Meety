@@ -54,6 +54,8 @@ import {
   buildScreenShareOptions,
   buildVideoCaptureDefaults,
 } from '../../core/media/quality';
+import { QualityManager } from '../../core/media/qualityManager';
+import { extractConnectionStats } from '../../core/media/statsCollector';
 import {
   getGridPageSize,
   paginateItems,
@@ -233,6 +235,7 @@ function ActiveCallStage({
   const [peopleOpen, setPeopleOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [unmutePrompt, setUnmutePrompt] = useState(false);
+  const [proposeAudioOnly, setProposeAudioOnly] = useState(false);
   const [layoutMode, setLayoutMode] = useState<MeetingLayoutMode>('auto');
   const [gridPage, setGridPage] = useState(0);
   const [pinnedIdentity, setPinnedIdentity] = useState<string | null>(null);
@@ -538,6 +541,40 @@ function ActiveCallStage({
       room.off(RoomEvent.DataReceived, onDataReceived);
     };
   }, [chatOpen, onReconnected, onReconnecting, pushBubble, room]);
+
+  // QualityManager 2-second adaptation loop
+  useEffect(() => {
+    if (status !== 'active') return;
+    const manager = new QualityManager('auto');
+
+    const id = window.setInterval(async () => {
+      try {
+        const reports: RTCStatsReport[] = [];
+        for (const pub of room.localParticipant.videoTrackPublications.values()) {
+          if (pub.track) {
+            const report = await pub.track.getRTCStatsReport();
+            if (report) reports.push(report);
+          }
+        }
+        if (reports.length === 0) return;
+
+        const { snapshot } = extractConnectionStats(reports);
+        const action = manager.evaluate({
+          rttMs: snapshot.rttMs,
+          packetLossPct: snapshot.packetLossPct,
+        });
+
+        if (action.disableBlur && blurEnabled) {
+          setBlurEnabled(false);
+        }
+        setProposeAudioOnly(action.proposeAudioOnly);
+      } catch {
+        // Ignore transient stats errors
+      }
+    }, 2000);
+
+    return () => window.clearInterval(id);
+  }, [blurEnabled, room, status]);
 
   // Apply or remove background blur processor when toggled
   useEffect(() => {
@@ -875,6 +912,31 @@ function ActiveCallStage({
       {weakConnection ? (
         <div className="mx-4 mb-2 rounded-[14px] bg-[var(--color-stage-surface)] px-4 py-2 text-center text-[14px] text-[var(--color-stage-text)]">
           {strings.calls.weakConnection}
+        </div>
+      ) : null}
+
+      {proposeAudioOnly && isCameraEnabled ? (
+        <div className="mx-4 mb-2 flex items-center justify-between gap-3 rounded-[14px] bg-[var(--color-stage-surface)] px-4 py-2 text-[14px] text-white">
+          <span>Connection is poor — continue with audio only?</span>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setProposeAudioOnly(false);
+                void localParticipant.setCameraEnabled(false);
+              }}
+              className="rounded-full bg-[var(--color-cobalt)] px-3 py-1 text-[13px] font-semibold text-white"
+            >
+              Audio only
+            </button>
+            <button
+              type="button"
+              onClick={() => setProposeAudioOnly(false)}
+              className="text-[13px] text-[var(--color-stage-muted)]"
+            >
+              {strings.common.cancel}
+            </button>
+          </div>
         </div>
       ) : null}
 
