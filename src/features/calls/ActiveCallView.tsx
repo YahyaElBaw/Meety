@@ -232,6 +232,7 @@ function ActiveCallStage({
   const [chatOpen, setChatOpen] = useState(false);
   const [peopleOpen, setPeopleOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [unmutePrompt, setUnmutePrompt] = useState(false);
   const [layoutMode, setLayoutMode] = useState<MeetingLayoutMode>('auto');
   const [gridPage, setGridPage] = useState(0);
   const [pinnedIdentity, setPinnedIdentity] = useState<string | null>(null);
@@ -502,6 +503,8 @@ function ActiveCallStage({
           window.setTimeout(() => {
             setReactions((prev) => prev.filter((r) => r.id !== reactionId));
           }, 3000);
+        } else if (parsed.type === 'ask_unmute') {
+          setUnmutePrompt(true);
         } else if (parsed.type === 'meeting_chat' && parsed.body) {
           const item: MeetingChatItem = {
             id: parsed.id ?? `${Date.now()}-${Math.random()}`,
@@ -875,6 +878,31 @@ function ActiveCallStage({
         </div>
       ) : null}
 
+      {unmutePrompt ? (
+        <div className="mx-4 mb-2 flex items-center justify-between gap-3 rounded-[14px] bg-[var(--color-cobalt)] px-4 py-2 text-[14px] text-white">
+          <span>{strings.calls.hostAskedUnmute}</span>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setUnmutePrompt(false);
+                void localParticipant.setMicrophoneEnabled(true);
+              }}
+              className="rounded-full bg-white px-3 py-1 text-[13px] font-semibold text-[var(--color-cobalt)]"
+            >
+              {strings.calls.micOff}
+            </button>
+            <button
+              type="button"
+              onClick={() => setUnmutePrompt(false)}
+              className="text-[13px] text-white/80"
+            >
+              {strings.common.cancel}
+            </button>
+          </div>
+        </div>
+      ) : null}
+
       {/* Main stage + optional in-call chat drawer */}
       <main className="relative flex min-h-0 flex-1 gap-3 px-4 pb-2">
         <div className="relative flex min-h-0 flex-1">
@@ -1080,12 +1108,22 @@ function ActiveCallStage({
         {peopleOpen ? (
           <div className="fixed inset-0 z-50 flex flex-col lg:static lg:z-auto lg:w-80 lg:overflow-hidden lg:rounded-[14px]">
             <MeetingPeoplePanel
+              meetingId={
+                call.roomName.startsWith('meet-') ? call.callId : null
+              }
+              isHost={!currentUserId.startsWith('guest-')}
               participants={participants}
               raisedHands={raisedHandQueue}
               pinnedIdentity={pinnedIdentity}
               onTogglePin={(id) =>
                 setPinnedIdentity((prev) => (prev === id ? null : id))
               }
+              onEndForEveryone={() => {
+                void invokeAuthedApi('host-action', {
+                  action: 'endForEveryone',
+                  meetingId: call.callId,
+                }).finally(handleEnd);
+              }}
               onClose={() => setPeopleOpen(false)}
             />
           </div>

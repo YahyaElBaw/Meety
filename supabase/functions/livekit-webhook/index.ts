@@ -1,10 +1,11 @@
-import { WebhookReceiver } from 'npm:livekit-server-sdk@2';
+import { RoomServiceClient, WebhookReceiver } from 'npm:livekit-server-sdk@2';
 import {
   broadcastToUser,
   recordCallHistoryMessage,
   type CallDoc,
 } from '../_shared/callHelpers.ts';
 import { getMongoDb } from '../_shared/mongo.ts';
+import type { MeetingDoc, MeetingGuestDoc } from '../meetings-api/index.ts';
 
 Deno.serve(async (req: Request) => {
   if (req.method !== 'POST') {
@@ -53,12 +54,39 @@ Deno.serve(async (req: Request) => {
 
   const calls = db.collection<CallDoc>('calls');
   const call = await calls.findOne({ roomName });
+  const identity = event.participant?.identity;
+
+  // Enforce removed-participant ban for meetings even if they hold an old token
+  if (event.event === 'participant_joined' && identity) {
+    const meeting = await db
+      .collection<MeetingDoc>('meetings')
+      .findOne({ roomName });
+    if (meeting) {
+      const guestId = identity.startsWith('guest-')
+        ? identity.slice('guest-'.length)
+        : null;
+      const removed = await db.collection<MeetingGuestDoc>('meeting_guests').findOne({
+        meetingId: meeting._id,
+        status: 'removed',
+        ...(guestId ? { _id: guestId } : { userId: identity }),
+      });
+      if (removed) {
+        const lkUrl = Deno.env.get('LIVEKIT_URL');
+        if (lkUrl) {
+          const httpUrl = lkUrl.replace(/^wss:/, 'https:').replace(/^ws:/, 'http:');
+          const roomService = new RoomServiceClient(httpUrl, apiKey, apiSecret);
+          await roomService.removeParticipant(roomName, identity).catch(() => {});
+        }
+        return new Response('Removed participant disconnected', { status: 200 });
+      }
+    }
+  }
+
   if (!call) {
     return new Response('OK', { status: 200 });
   }
 
   const now = new Date().toISOString();
-  const identity = event.participant?.identity;
 
   if (event.event === 'participant_joined' && identity) {
     await calls.updateOne(
