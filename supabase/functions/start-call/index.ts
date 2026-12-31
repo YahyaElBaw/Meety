@@ -1,8 +1,10 @@
+import { RoomServiceClient } from 'npm:livekit-server-sdk@2';
 import { z } from 'npm:zod@3';
 import { AuthError, getServiceSupabase, requireUser } from '../_shared/auth.ts';
 import {
   broadcastToUser,
   issueLivekitToken,
+  recordCallHistoryMessage,
   type CallDoc,
 } from '../_shared/callHelpers.ts';
 import { corsHeaders, isOriginAllowed, jsonResponse } from '../_shared/cors.ts';
@@ -98,11 +100,62 @@ Deno.serve(async (req: Request) => {
     const calls = db.collection<CallDoc>('calls');
     const now = new Date().toISOString();
 
-    // Check for an existing active/ringing call in this conversation (handles simultaneous calls)
-    const existing = await calls.findOne({
+    // Check for an existing active/ringing call in this conversation
+    let existing = await calls.findOne({
       conversationId: conv._id,
       status: { $in: ['ringing', 'active'] },
     });
+
+    if (existing) {
+      const ageMs = Date.now() - new Date(existing.createdAt).getTime();
+      let stale = false;
+
+      if (existing.status === 'ringing' && ageMs > 45_000) {
+        await calls.updateOne(
+          { _id: existing._id },
+          { $set: { status: 'missed', endedAt: now } },
+        );
+        const updated = await calls.findOne({ _id: existing._id });
+        if (updated) await recordCallHistoryMessage(db, updated);
+        stale = true;
+      } else if (existing.status === 'ringing' && existing.startedBy === user.userId) {
+        // Caller closed/restarted and is calling again -> cancel previous ringing attempt
+        await calls.updateOne(
+          { _id: existing._id },
+          { $set: { status: 'cancelled', endedAt: now } },
+        );
+        const updated = await calls.findOne({ _id: existing._id });
+        if (updated) await recordCallHistoryMessage(db, updated);
+        stale = true;
+      } else if (existing.status === 'active') {
+        // Verify with LiveKit whether the room is still alive
+        const apiKey = Deno.env.get('LIVEKIT_API_KEY');
+        const apiSecret = Deno.env.get('LIVEKIT_API_SECRET');
+        const lkUrl = Deno.env.get('LIVEKIT_URL');
+        if (apiKey && apiSecret && lkUrl) {
+          try {
+            const httpUrl = lkUrl.replace(/^wss:/, 'https:').replace(/^ws:/, 'http:');
+            const roomService = new RoomServiceClient(httpUrl, apiKey, apiSecret);
+            const rooms = await roomService.listRooms([existing.roomName]);
+            if (rooms.length === 0 || rooms[0].numParticipants === 0) {
+              await calls.updateOne(
+                { _id: existing._id },
+                { $set: { status: 'ended', endedAt: now } },
+              );
+              const updated = await calls.findOne({ _id: existing._id });
+              if (updated) await recordCallHistoryMessage(db, updated);
+              stale = true;
+            }
+          } catch {
+            // If LiveKit check fails, fall through to normal behavior
+          }
+        }
+      }
+
+      if (stale) {
+        existing = null;
+      }
+    }
 
     if (existing) {
       if (existing.startedBy === user.userId) {
