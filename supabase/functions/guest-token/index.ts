@@ -2,6 +2,7 @@ import { z } from 'npm:zod@3';
 import { broadcastToUser, issueLivekitToken } from '../_shared/callHelpers.ts';
 import { corsHeaders, isOriginAllowed, jsonResponse } from '../_shared/cors.ts';
 import { getMongoDb } from '../_shared/mongo.ts';
+import { checkRateLimit } from '../_shared/rateLimit.ts';
 import type { MeetingDoc, MeetingGuestDoc } from '../meetings-api/index.ts';
 
 const Schema = z.discriminatedUnion('action', [
@@ -37,6 +38,24 @@ Deno.serve(async (req: Request) => {
     }
 
     const db = await getMongoDb();
+    const clientIp =
+      req.headers.get('cf-connecting-ip') ??
+      req.headers.get('x-forwarded-for') ??
+      'unknown';
+    const allowed = await checkRateLimit(
+      db,
+      `guest-token:${clientIp}:${parsed.data.slug}`,
+      20,
+      60_000,
+    );
+    if (!allowed) {
+      return jsonResponse(
+        { error: 'Too many requests. Please wait a minute and try again.' },
+        429,
+        origin,
+      );
+    }
+
     const meetings = db.collection<MeetingDoc>('meetings');
     const guests = db.collection<MeetingGuestDoc>('meeting_guests');
     const now = new Date().toISOString();

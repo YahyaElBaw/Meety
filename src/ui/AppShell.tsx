@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { Suspense, lazy, useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { MessageSquare, Phone, Settings, Users } from 'lucide-react';
 import type { CallType } from '../core/callStateMachine';
@@ -8,22 +8,51 @@ import {
 } from '../core/chatTypes';
 import { getPublicConfig, invokeAuthedApi } from '../features/auth/supabase';
 import type { UserProfile } from '../features/auth/useAuth';
-import { ActiveCallView } from '../features/calls/ActiveCallView';
-import { CallsHistoryView } from '../features/calls/CallsHistoryView';
-import { IncomingCallScreen } from '../features/calls/IncomingCallScreen';
-import { PreCallCheckModal } from '../features/calls/PreCallCheckModal';
 import { useCallStore, type SelectedDevices } from '../features/calls/callStore';
 import { useCallSignaling } from '../features/calls/useCallSignaling';
 import { ChatList } from '../features/chat/ChatList';
 import { ConversationView } from '../features/chat/ConversationView';
 import { useOnlineUsers } from '../features/chat/usePresence';
-import { PeopleView } from '../features/contacts/PeopleView';
-import { MeetingsPanel } from '../features/meetings/MeetingsPanel';
-import { SettingsView } from '../features/settings/SettingsView';
 import { strings } from '../strings/en';
 import { Avatar } from './Avatar';
 import { BrandLogo } from './BrandLogo';
 import { EmptyState } from './EmptyState';
+
+const ActiveCallView = lazy(() =>
+  import('../features/calls/ActiveCallView').then((m) => ({
+    default: m.ActiveCallView,
+  })),
+);
+const PreCallCheckModal = lazy(() =>
+  import('../features/calls/PreCallCheckModal').then((m) => ({
+    default: m.PreCallCheckModal,
+  })),
+);
+const IncomingCallScreen = lazy(() =>
+  import('../features/calls/IncomingCallScreen').then((m) => ({
+    default: m.IncomingCallScreen,
+  })),
+);
+const CallsHistoryView = lazy(() =>
+  import('../features/calls/CallsHistoryView').then((m) => ({
+    default: m.CallsHistoryView,
+  })),
+);
+const PeopleView = lazy(() =>
+  import('../features/contacts/PeopleView').then((m) => ({
+    default: m.PeopleView,
+  })),
+);
+const MeetingsPanel = lazy(() =>
+  import('../features/meetings/MeetingsPanel').then((m) => ({
+    default: m.MeetingsPanel,
+  })),
+);
+const SettingsView = lazy(() =>
+  import('../features/settings/SettingsView').then((m) => ({
+    default: m.SettingsView,
+  })),
+);
 
 type NavTab = 'chats' | 'calls' | 'people' | 'settings';
 
@@ -381,7 +410,7 @@ export function AppShell({ profile }: AppShellProps) {
         </aside>
 
         <main className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-          {renderDesktopCenter()}
+          <Suspense fallback={null}>{renderDesktopCenter()}</Suspense>
         </main>
 
         <aside className="flex flex-col bg-[var(--color-surface)] p-5">
@@ -441,7 +470,9 @@ export function AppShell({ profile }: AppShellProps) {
             />
           </header>
         ) : null}
-        <div className="min-h-0 flex-1">{renderMobileContent()}</div>
+        <div className="min-h-0 flex-1">
+          <Suspense fallback={null}>{renderMobileContent()}</Suspense>
+        </div>
       </main>
 
       {!activeConversation || activeTab !== 'chats' ? (
@@ -474,50 +505,53 @@ export function AppShell({ profile }: AppShellProps) {
         </nav>
       ) : null}
 
-      <PreCallCheckModal
-        target={callState.preCallTarget}
-        starting={startingCall}
-        error={startCallError}
-        onClose={callState.closePreCall}
-        onConfirm={handleConfirmPreCall}
-      />
-
-      {callState.status === 'incoming' && callState.call ? (
-        <IncomingCallScreen
-          call={callState.call}
-          onAnswer={handleAnswerIncoming}
-          onDecline={handleDeclineIncoming}
+      <Suspense fallback={null}>
+        <PreCallCheckModal
+          target={callState.preCallTarget}
+          starting={startingCall}
+          error={startCallError}
+          onClose={callState.closePreCall}
+          onConfirm={handleConfirmPreCall}
         />
-      ) : null}
 
-      {(callState.status === 'outgoing' ||
-        callState.status === 'connecting' ||
-        callState.status === 'active' ||
-        callState.status === 'reconnecting') &&
-      callState.call &&
-      callState.token &&
-      callState.livekitUrl ? (
-        <ActiveCallView
-          call={callState.call}
-          status={callState.status}
-          token={callState.token}
-          livekitUrl={callState.livekitUrl}
-          devices={callState.devices}
-          minimised={callState.minimised}
-          conversation={
-            conversations.find((c) => c.id === callState.call?.conversationId) ??
-            null
-          }
-          currentUserId={profile.id}
-          currentUserName={profile.display_name || profile.username || 'User'}
-          onlineUsers={onlineUsers}
-          onMinimiseChange={callState.setMinimised}
-          onConnected={callState.markConnected}
-          onReconnecting={callState.markReconnecting}
-          onReconnected={callState.markReconnected}
-          onEnd={handleLeaveOrCancelCall}
-        />
-      ) : null}
+        {callState.status === 'incoming' && callState.call ? (
+          <IncomingCallScreen
+            call={callState.call}
+            onAnswer={handleAnswerIncoming}
+            onDecline={handleDeclineIncoming}
+          />
+        ) : null}
+
+        {(callState.status === 'outgoing' ||
+          callState.status === 'connecting' ||
+          callState.status === 'active' ||
+          callState.status === 'reconnecting') &&
+        callState.call &&
+        callState.token &&
+        callState.livekitUrl ? (
+          <ActiveCallView
+            call={callState.call}
+            status={callState.status}
+            token={callState.token}
+            livekitUrl={callState.livekitUrl}
+            devices={callState.devices}
+            minimised={callState.minimised}
+            conversation={
+              conversations.find(
+                (c) => c.id === callState.call?.conversationId,
+              ) ?? null
+            }
+            currentUserId={profile.id}
+            currentUserName={profile.display_name || profile.username || 'User'}
+            onlineUsers={onlineUsers}
+            onMinimiseChange={callState.setMinimised}
+            onConnected={callState.markConnected}
+            onReconnecting={callState.markReconnecting}
+            onReconnected={callState.markReconnected}
+            onEnd={handleLeaveOrCancelCall}
+          />
+        ) : null}
+      </Suspense>
     </div>
   );
 }

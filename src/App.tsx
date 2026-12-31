@@ -1,13 +1,23 @@
+import { Suspense, lazy } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { ProfileSetupPage } from './features/auth/ProfileSetupPage';
 import { SignInPage } from './features/auth/SignInPage';
 import { useAuth } from './features/auth/useAuth';
-import { InviteAcceptPage } from './features/contacts/InviteAcceptPage';
-import { GuestMeetingPage } from './features/meetings/GuestMeetingPage';
 import { AppShell } from './ui/AppShell';
 import { Card } from './ui/Card';
 import { Skeleton } from './ui/Skeleton';
+
+const InviteAcceptPage = lazy(() =>
+  import('./features/contacts/InviteAcceptPage').then((m) => ({
+    default: m.InviteAcceptPage,
+  })),
+);
+const GuestMeetingPage = lazy(() =>
+  import('./features/meetings/GuestMeetingPage').then((m) => ({
+    default: m.GuestMeetingPage,
+  })),
+);
 
 const queryClient = new QueryClient();
 
@@ -53,19 +63,30 @@ export function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
-        <Routes>
-          <Route path="/meet/:slug" element={<GuestMeetingPage />} />
-          <Route
-            path="/invite/:code"
-            element={
-              <AuthenticatedApp>
-                <InviteAcceptPage />
-              </AuthenticatedApp>
-            }
-          />
-          <Route path="/" element={<AuthenticatedApp />} />
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
+        <Suspense
+          fallback={
+            <div className="flex min-h-[100dvh] items-center justify-center p-4">
+              <Card className="w-full max-w-md space-y-3 p-6">
+                <Skeleton className="h-8 w-32" />
+                <Skeleton className="h-5 w-full" />
+              </Card>
+            </div>
+          }
+        >
+          <Routes>
+            <Route path="/meet/:slug" element={<GuestMeetingPage />} />
+            <Route
+              path="/invite/:code"
+              element={
+                <AuthenticatedApp>
+                  <InviteAcceptPage />
+                </AuthenticatedApp>
+              }
+            />
+            <Route path="/" element={<AuthenticatedApp />} />
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+        </Suspense>
       </BrowserRouter>
     </QueryClientProvider>
   );

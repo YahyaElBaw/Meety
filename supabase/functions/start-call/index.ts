@@ -8,6 +8,7 @@ import {
 import { corsHeaders, isOriginAllowed, jsonResponse } from '../_shared/cors.ts';
 import { getMongoDb } from '../_shared/mongo.ts';
 import { sendWebPushToUser } from '../_shared/push.ts';
+import { checkRateLimit } from '../_shared/rateLimit.ts';
 
 const StartCallSchema = z.object({
   conversationId: z.string().uuid(),
@@ -39,6 +40,20 @@ Deno.serve(async (req: Request) => {
     }
 
     const db = await getMongoDb();
+    const allowed = await checkRateLimit(
+      db,
+      `start-call:${user.userId}`,
+      12,
+      60_000,
+    );
+    if (!allowed) {
+      return jsonResponse(
+        { error: 'Too many call attempts. Please wait a moment.' },
+        429,
+        origin,
+      );
+    }
+
     const conv = await db.collection<{
       _id: string;
       type: 'direct' | 'group';

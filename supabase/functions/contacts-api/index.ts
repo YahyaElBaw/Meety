@@ -2,6 +2,7 @@ import { z } from 'npm:zod@3';
 import { AuthError, getServiceSupabase, requireUser } from '../_shared/auth.ts';
 import { corsHeaders, isOriginAllowed, jsonResponse } from '../_shared/cors.ts';
 import { getMongoDb } from '../_shared/mongo.ts';
+import { checkRateLimit } from '../_shared/rateLimit.ts';
 
 interface ContactDoc {
   ownerId: string;
@@ -157,6 +158,15 @@ Deno.serve(async (req: Request) => {
     }
 
     if (parsed.data.action === 'addByUsername') {
+      const allowed = await checkRateLimit(
+        db,
+        `contacts-add:${user.userId}`,
+        20,
+        60_000,
+      );
+      if (!allowed) {
+        return jsonResponse({ error: 'Too many requests. Please wait.' }, 429, origin);
+      }
       const clean = parsed.data.username.replace(/^@+/, '');
       const target = await profiles.findOne({
         username: clean,
@@ -273,6 +283,15 @@ Deno.serve(async (req: Request) => {
     }
 
     if (parsed.data.action === 'createInvite') {
+      const allowed = await checkRateLimit(
+        db,
+        `contacts-invite:${user.userId}`,
+        10,
+        60_000,
+      );
+      if (!allowed) {
+        return jsonResponse({ error: 'Too many invites created. Please wait.' }, 429, origin);
+      }
       const bytes = new Uint8Array(12);
       crypto.getRandomValues(bytes);
       const code = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
