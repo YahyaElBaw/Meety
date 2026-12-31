@@ -1,8 +1,9 @@
-import { Phone, PhoneOff } from 'lucide-react';
+import { Phone, PhoneOff, Volume2 } from 'lucide-react';
 import { motion } from 'motion/react';
 import type { ActiveCallInfo } from '../../core/callStateMachine';
 import { strings } from '../../strings/en';
 import { Avatar } from '../../ui/Avatar';
+import { useRingtone } from './useRingtone';
 
 interface IncomingCallScreenProps {
   call: ActiveCallInfo;
@@ -15,6 +16,8 @@ export function IncomingCallScreen({
   onAnswer,
   onDecline,
 }: IncomingCallScreenProps) {
+  const { blocked, unlockAndPlay } = useRingtone(call.callType, true);
+
   return (
     <div
       role="dialog"
@@ -65,6 +68,17 @@ export function IncomingCallScreen({
         <h1 className="mt-2 text-[30px] font-semibold tracking-tight">
           {call.peerName}
         </h1>
+
+        {blocked ? (
+          <button
+            type="button"
+            onClick={unlockAndPlay}
+            className="mt-2 inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[var(--color-stage-surface)] px-4 py-2 text-[14px] text-white"
+          >
+            <Volume2 className="h-4 w-4" aria-hidden="true" />
+            <span>{strings.calls.tapToHearAudio}</span>
+          </button>
+        ) : null}
       </div>
 
       <div className="flex items-center gap-10">
