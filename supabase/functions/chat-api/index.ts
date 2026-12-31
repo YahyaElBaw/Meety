@@ -22,15 +22,17 @@ interface MessageDoc {
   _id: string;
   conversationId: string;
   senderId: string;
-  kind: 'text' | 'image' | 'file' | 'call';
+  kind: 'text' | 'image' | 'video' | 'file' | 'call';
   body?: string | null;
   replyTo?: string | null;
   clientId?: string | null;
-  attachment?: {
+    attachment?: {
     storagePath: string;
     mimeType: string;
     sizeBytes: number;
     fileName: string;
+    resourceType?: 'image' | 'video' | 'raw';
+    version?: string;
   } | null;
   createdAt: string;
   editedAt?: string | null;
@@ -42,6 +44,21 @@ interface ProfileDoc {
   username?: string | null;
   displayName: string;
   avatarPath?: string | null;
+}
+
+async function sha1Hex(input: string): Promise<string> {
+  const bytes = new TextEncoder().encode(input);
+  const digest = await crypto.subtle.digest('SHA-1', bytes);
+  return Array.from(new Uint8Array(digest), (b) =>
+    b.toString(16).padStart(2, '0'),
+  ).join('');
+}
+
+async function sha1Base64Url8(input: string): Promise<string> {
+  const bytes = new TextEncoder().encode(input);
+  const digest = await crypto.subtle.digest('SHA-1', bytes);
+  const base64 = btoa(String.fromCharCode(...new Uint8Array(digest)));
+  return base64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '').slice(0, 8);
 }
 
 const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
@@ -66,7 +83,7 @@ const ActionSchema = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('sendMessage'),
     conversationId: z.string().uuid(),
-    kind: z.enum(['text', 'image', 'file']),
+    kind: z.enum(['text', 'image', 'video', 'file']),
     body: z.string().max(4000).nullable().optional(),
     clientId: z.string().min(1).max(128),
     attachment: z
@@ -75,6 +92,8 @@ const ActionSchema = z.discriminatedUnion('action', [
         mimeType: z.string().min(1),
         sizeBytes: z.number().int().positive().max(MAX_ATTACHMENT_BYTES),
         fileName: z.string().min(1).max(200),
+        resourceType: z.enum(['image', 'video', 'raw']).optional(),
+        version: z.string().optional(),
       })
       .nullable()
       .optional(),
@@ -94,6 +113,8 @@ const ActionSchema = z.discriminatedUnion('action', [
     action: z.literal('getDownloadUrl'),
     conversationId: z.string().uuid(),
     storagePath: z.string().min(1),
+    resourceType: z.enum(['image', 'video', 'raw']).optional(),
+    version: z.string().optional(),
   }),
 ]);
 
@@ -328,7 +349,8 @@ Deno.serve(async (req: Request) => {
       }
       if (
         attachment &&
-        !attachment.storagePath.startsWith(`${conv._id}/`)
+        !attachment.storagePath.startsWith(`${conv._id}/`) &&
+        !attachment.storagePath.startsWith(`meety-chat/${conv._id}/`)
       ) {
         return jsonResponse({ error: 'Invalid attachment path.' }, 403, origin);
       }
@@ -377,7 +399,9 @@ Deno.serve(async (req: Request) => {
           ? (doc.body ?? '').slice(0, 80)
           : kind === 'image'
             ? 'Sent an image'
-            : `Sent ${attachment?.fileName ?? 'a file'}`;
+            : kind === 'video'
+              ? 'Sent a video'
+              : `Sent ${attachment?.fileName ?? 'a file'}`;
 
       await conversations.updateOne(
         { _id: conv._id },
@@ -434,6 +458,34 @@ Deno.serve(async (req: Request) => {
       if (await isBlockedInDirect(db, conv, user.userId)) {
         return jsonResponse({ error: 'Cannot send files to a blocked user.' }, 403, origin);
       }
+
+      const cloudName = Deno.env.get('CLOUDINARY_CLOUD_NAME');
+      const cloudKey = Deno.env.get('CLOUDINARY_API_KEY');
+      const cloudSecret = Deno.env.get('CLOUDINARY_API_SECRET');
+
+      if (cloudName && cloudKey && cloudSecret) {
+        const folder = `meety-chat/${conv._id}`;
+        const timestamp = Math.floor(Date.now() / 1000).toString();
+        const toSign = `folder=${folder}&timestamp=${timestamp}&type=authenticated${cloudSecret}`;
+        const signature = await sha1Hex(toSign);
+
+        return jsonResponse(
+          {
+            provider: 'cloudinary',
+            uploadUrl: `https://api.cloudinary.com/v1_1/${cloudName}/auto/upload`,
+            fields: {
+              api_key: cloudKey,
+              timestamp,
+              signature,
+              folder,
+              type: 'authenticated',
+            },
+          },
+          200,
+          origin,
+        );
+      }
+
       const safeName = parsed.data.fileName.replace(/[^a-zA-Z0-9._-]/g, '_');
       const storagePath = `${conv._id}/${crypto.randomUUID()}-${safeName}`;
       const { data, error } = await service.storage
@@ -446,6 +498,7 @@ Deno.serve(async (req: Request) => {
 
       return jsonResponse(
         {
+          provider: 'supabase',
           storagePath,
           signedUrl: data.signedUrl,
           token: data.token,
@@ -456,6 +509,19 @@ Deno.serve(async (req: Request) => {
     }
 
     // getDownloadUrl
+    if (parsed.data.storagePath.startsWith(`meety-chat/${conv._id}/`)) {
+      const cloudName = Deno.env.get('CLOUDINARY_CLOUD_NAME');
+      const cloudSecret = Deno.env.get('CLOUDINARY_API_SECRET');
+      if (!cloudName || !cloudSecret) {
+        return jsonResponse({ error: 'Cloudinary is not configured.' }, 500, origin);
+      }
+      const resourceType = parsed.data.resourceType ?? 'image';
+      const sig = await sha1Base64Url8(`${parsed.data.storagePath}${cloudSecret}`);
+      const versionPart = parsed.data.version ? `v${parsed.data.version}/` : '';
+      const signedUrl = `https://res.cloudinary.com/${cloudName}/${resourceType}/authenticated/s--${sig}--/${versionPart}${parsed.data.storagePath}`;
+      return jsonResponse({ signedUrl }, 200, origin);
+    }
+
     if (!parsed.data.storagePath.startsWith(`${conv._id}/`)) {
       return jsonResponse({ error: 'Invalid file path.' }, 403, origin);
     }

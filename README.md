@@ -53,6 +53,9 @@ npx supabase secrets set `
   VAPID_PUBLIC_KEY="..." `
   VAPID_PRIVATE_KEY="..." `
   VAPID_SUBJECT="mailto:you@example.com" `
+  CLOUDINARY_CLOUD_NAME="..." `
+  CLOUDINARY_API_KEY="..." `
+  CLOUDINARY_API_SECRET="..." `
   ALLOWED_ORIGINS="https://your-app.pages.dev,http://localhost:5173"
 ```
 

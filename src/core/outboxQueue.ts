@@ -7,7 +7,7 @@ import type {
 export function createOutboxMessage(params: {
   conversationId: string;
   senderId: string;
-  kind: 'text' | 'image' | 'file';
+  kind: 'text' | 'image' | 'video' | 'file';
   body: string | null;
   clientId: string;
   attachment?: AttachmentMeta | null;

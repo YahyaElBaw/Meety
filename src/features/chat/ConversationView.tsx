@@ -234,20 +234,28 @@ export function ConversationView({
 
   // Fetch signed URLs for attachments
   useEffect(() => {
-    const missingPaths = serverMessages
-      .map((m) => m.attachment?.storagePath)
-      .filter((p): p is string => Boolean(p && !signedUrls[p]));
+    const missingAttachments = serverMessages
+      .map((m) => m.attachment)
+      .filter(
+        (a): a is AttachmentMeta =>
+          Boolean(a && a.storagePath && !signedUrls[a.storagePath]),
+      );
 
-    if (missingPaths.length === 0) return;
+    if (missingAttachments.length === 0) return;
 
-    for (const storagePath of missingPaths) {
+    for (const att of missingAttachments) {
       void invokeAuthedApi<{ signedUrl: string }>('chat-api', {
         action: 'getDownloadUrl',
         conversationId: conversation.id,
-        storagePath,
+        storagePath: att.storagePath,
+        resourceType: att.resourceType,
+        version: att.version,
       })
         .then((res) => {
-          setSignedUrls((prev) => ({ ...prev, [storagePath]: res.signedUrl }));
+          setSignedUrls((prev) => ({
+            ...prev,
+            [att.storagePath]: res.signedUrl,
+          }));
         })
         .catch(() => {});
     }
@@ -316,6 +324,7 @@ export function ConversationView({
     }
 
     const isImage = file.type.startsWith('image/');
+    const isVideo = file.type.startsWith('video/');
     let uploadBlob: Blob = file;
     let mimeType = file.type || 'application/octet-stream';
 
@@ -331,8 +340,11 @@ export function ConversationView({
 
     try {
       const prep = await invokeAuthedApi<{
-        storagePath: string;
-        signedUrl: string;
+        provider?: 'cloudinary' | 'supabase';
+        uploadUrl?: string;
+        fields?: Record<string, string>;
+        storagePath?: string;
+        signedUrl?: string;
       }>('chat-api', {
         action: 'getUploadUrl',
         conversationId: conversation.id,
@@ -341,26 +353,58 @@ export function ConversationView({
         sizeBytes: uploadBlob.size,
       });
 
-      const uploadRes = await fetch(prep.signedUrl, {
-        method: 'PUT',
-        headers: { 'Content-Type': mimeType },
-        body: uploadBlob,
-      });
-      if (!uploadRes.ok) {
-        throw new Error('Upload failed');
-      }
+      let attachment: AttachmentMeta;
 
-      const attachment: AttachmentMeta = {
-        storagePath: prep.storagePath,
-        mimeType,
-        sizeBytes: uploadBlob.size,
-        fileName: file.name,
-      };
+      if (prep.provider === 'cloudinary' && prep.uploadUrl && prep.fields) {
+        const form = new FormData();
+        for (const [k, v] of Object.entries(prep.fields)) {
+          form.append(k, v);
+        }
+        form.append('file', uploadBlob, file.name);
+
+        const uploadRes = await fetch(prep.uploadUrl, {
+          method: 'POST',
+          body: form,
+        });
+        if (!uploadRes.ok) {
+          throw new Error('Cloudinary upload failed');
+        }
+        const uploaded = (await uploadRes.json()) as {
+          public_id: string;
+          resource_type: 'image' | 'video' | 'raw';
+          version: number;
+        };
+        attachment = {
+          storagePath: uploaded.public_id,
+          mimeType,
+          sizeBytes: uploadBlob.size,
+          fileName: file.name,
+          resourceType: uploaded.resource_type,
+          version: String(uploaded.version),
+        };
+      } else if (prep.signedUrl && prep.storagePath) {
+        const uploadRes = await fetch(prep.signedUrl, {
+          method: 'PUT',
+          headers: { 'Content-Type': mimeType },
+          body: uploadBlob,
+        });
+        if (!uploadRes.ok) {
+          throw new Error('Upload failed');
+        }
+        attachment = {
+          storagePath: prep.storagePath,
+          mimeType,
+          sizeBytes: uploadBlob.size,
+          fileName: file.name,
+        };
+      } else {
+        throw new Error('Invalid upload response');
+      }
 
       const item = createOutboxMessage({
         conversationId: conversation.id,
         senderId: currentUserId,
-        kind: isImage ? 'image' : 'file',
+        kind: isImage ? 'image' : isVideo ? 'video' : 'file',
         body: null,
         clientId: crypto.randomUUID(),
         attachment,
@@ -489,6 +533,19 @@ export function ConversationView({
                         src={attachmentUrl}
                         alt={msg.attachment.fileName}
                         className="max-h-72 rounded-[12px] object-contain"
+                      />
+                    ) : (
+                      <Skeleton className="h-40 w-48" />
+                    )
+                  ) : null}
+
+                  {msg.kind === 'video' && msg.attachment ? (
+                    attachmentUrl ? (
+                      <video
+                        src={attachmentUrl}
+                        controls
+                        playsInline
+                        className="max-h-72 rounded-[12px]"
                       />
                     ) : (
                       <Skeleton className="h-40 w-48" />

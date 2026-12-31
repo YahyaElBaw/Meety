@@ -32,13 +32,15 @@ export interface AttachmentMeta {
   mimeType: string;
   sizeBytes: number;
   fileName: string;
+  resourceType?: 'image' | 'video' | 'raw';
+  version?: string;
 }
 
 export interface ChatMessage {
   id: string;
   conversationId: string;
   senderId: string;
-  kind: 'text' | 'image' | 'file' | 'call';
+  kind: 'text' | 'image' | 'video' | 'file' | 'call';
   body: string | null;
   clientId: string | null;
   attachment: AttachmentMeta | null;
