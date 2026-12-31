@@ -551,7 +551,12 @@ export function AppShell({ profile }: AppShellProps) {
             onMinimiseChange={callState.setMinimised}
             onConnected={callState.markConnected}
             onReconnecting={callState.markReconnecting}
-            onReconnected={callState.markReconnected}
+            onReconnected={() => {
+              if (callState.status === 'outgoing') {
+                callState.beginConnecting();
+              }
+              callState.markConnected();
+            }}
             onEnd={handleLeaveOrCancelCall}
           />
         ) : null}

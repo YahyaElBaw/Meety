@@ -210,6 +210,13 @@ function ActiveCallStage({
 
   useWakeLock(status === 'active' || status === 'reconnecting');
 
+  // If caller is still in 'outgoing' when a remote participant joins, mark call active
+  useEffect(() => {
+    if (status === 'outgoing' && participants.some((p) => !p.isLocal)) {
+      onReconnected();
+    }
+  }, [onReconnected, participants, status]);
+
   useEffect(() => {
     if (status !== 'active') return;
     const id = window.setInterval(() => {

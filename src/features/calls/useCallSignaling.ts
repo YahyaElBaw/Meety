@@ -16,6 +16,8 @@ export function useCallSignaling(userId: string | null) {
   const status = useCallStore((s) => s.status);
   const activeCall = useCallStore((s) => s.call);
   const receiveIncoming = useCallStore((s) => s.receiveIncoming);
+  const beginConnecting = useCallStore((s) => s.beginConnecting);
+  const markConnected = useCallStore((s) => s.markConnected);
   const endCall = useCallStore((s) => s.endCall);
   const resetCall = useCallStore((s) => s.resetCall);
 
@@ -57,6 +59,15 @@ export function useCallSignaling(userId: string | null) {
           return;
         }
         const current = useCallStore.getState();
+        // If caller is still in outgoing, move to connecting -> active
+        if (
+          current.status === 'outgoing' &&
+          current.call?.callId === data.callId
+        ) {
+          beginConnecting();
+          markConnected();
+          return;
+        }
         // If another device of ours answered, stop ringing here
         if (
           current.status === 'incoming' &&
@@ -82,7 +93,16 @@ export function useCallSignaling(userId: string | null) {
     return () => {
       void client.removeChannel(channel);
     };
-  }, [client, endCall, queryClient, receiveIncoming, resetCall, userId]);
+  }, [
+    beginConnecting,
+    client,
+    endCall,
+    markConnected,
+    queryClient,
+    receiveIncoming,
+    resetCall,
+    userId,
+  ]);
 
   // Open ringing call when launched from a Web Push notification (?incomingCall=...)
   useEffect(() => {
@@ -120,15 +140,29 @@ export function useCallSignaling(userId: string | null) {
     }
 
     const timer = window.setTimeout(() => {
-      void invokeAuthedApi('end-call', {
+      void invokeAuthedApi<{ status: string }>('end-call', {
         callId: activeCall.callId,
         action: 'miss',
-      }).finally(() => {
-        endCall('missed');
-        resetCall();
-      });
+      })
+        .then((res) => {
+          if (res.status === 'missed') {
+            endCall('missed');
+            resetCall();
+          } else if (res.status === 'active') {
+            beginConnecting();
+            markConnected();
+          }
+        })
+        .catch(() => {});
     }, RING_TIMEOUT_MS);
 
     return () => window.clearTimeout(timer);
-  }, [activeCall?.callId, endCall, resetCall, status]);
+  }, [
+    activeCall?.callId,
+    beginConnecting,
+    endCall,
+    markConnected,
+    resetCall,
+    status,
+  ]);
 }
