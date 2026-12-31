@@ -62,6 +62,7 @@ export async function sendWebPushToUser(
 
   let sent = 0;
   let failed = 0;
+  let lastError: string | undefined;
 
   await Promise.all(
     subs.map(async (sub) => {
@@ -81,6 +82,8 @@ export async function sendWebPushToUser(
       } catch (err: unknown) {
         failed += 1;
         const statusCode = (err as { statusCode?: number })?.statusCode;
+        const body = (err as { body?: string })?.body;
+        lastError = `Push error ${statusCode ?? 'unknown'}${body ? `: ${String(body).slice(0, 120)}` : ''}`;
         if (statusCode === 404 || statusCode === 410) {
           await db
             .collection<PushSubscriptionDoc>('push_subscriptions')
@@ -90,5 +93,5 @@ export async function sendWebPushToUser(
     }),
   );
 
-  return { sent, failed };
+  return { sent, failed, reason: sent === 0 ? lastError : undefined };
 }

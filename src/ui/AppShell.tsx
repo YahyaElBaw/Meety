@@ -9,6 +9,7 @@ import {
 } from '../core/chatTypes';
 import { playNotificationChime } from '../core/notificationSound';
 import { readSavedNavState, writeSavedActiveTab, writeSavedConversationId } from '../core/queryPersistence';
+import { urlBase64ToUint8Array } from '../core/pushHelpers';
 import {
   getPublicConfig,
   getSupabaseClient,
@@ -232,6 +233,51 @@ export function AppShell({ profile }: AppShellProps) {
       void client.removeChannel(channel);
     };
   }, [profile.id, queryClient]);
+
+  // Silently ensure PushSubscription is registered when permission is already granted
+  useEffect(() => {
+    if (
+      typeof window === 'undefined' ||
+      typeof Notification === 'undefined' ||
+      Notification.permission !== 'granted' ||
+      !('serviceWorker' in navigator) ||
+      !('PushManager' in window) ||
+      !publicConfig.vapidPublicKey
+    ) {
+      return;
+    }
+
+    let active = true;
+    void navigator.serviceWorker.ready
+      .then(async (reg) => {
+        if (!active) return;
+        let sub = await reg.pushManager.getSubscription();
+        if (!sub) {
+          sub = await reg.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: urlBase64ToUint8Array(
+              publicConfig.vapidPublicKey,
+            ) as BufferSource,
+          });
+        }
+        const json = sub.toJSON();
+        const p256dh = json.keys?.p256dh;
+        const auth = json.keys?.auth;
+        if (!json.endpoint || !p256dh || !auth || !active) return;
+        await invokeAuthedApi('push-subscribe', {
+          action: 'subscribe',
+          endpoint: json.endpoint,
+          p256dh,
+          auth,
+          deviceLabel: navigator.userAgent.slice(0, 80),
+        });
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+    };
+  }, [profile.id, publicConfig.vapidPublicKey]);
 
   const conversationsQuery = useQuery<{ conversations: ConversationSummary[] }>(
     {
