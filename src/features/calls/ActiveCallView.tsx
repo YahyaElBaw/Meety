@@ -49,6 +49,7 @@ import { strings } from '../../strings/en';
 import { Avatar } from '../../ui/Avatar';
 import { getSupabaseClient, invokeAuthedApi } from '../auth/supabase';
 import { ConversationView } from '../chat/ConversationView';
+import { useVisualViewportKeyboardOffset } from '../chat/useVisualViewportOffset';
 import type { SelectedDevices } from './callStore';
 import { useWakeLock } from './useWakeLock';
 
@@ -196,6 +197,7 @@ function ActiveCallStage({
 
   const controlsBarRef = useRef<HTMLDivElement | null>(null);
   const hideTimerRef = useRef<number | null>(null);
+  const keyboardOffset = useVisualViewportKeyboardOffset();
 
   const supportsScreenShare =
     typeof navigator !== 'undefined' &&
@@ -804,11 +806,17 @@ function ActiveCallStage({
         ) : null}
       </main>
 
-      {/* Mobile quick-reply input bar (keeps video / shared screen visible above) */}
+      {/* Mobile quick-reply input bar (slides above keyboard while stream stays fixed) */}
       {chatOpen && conversation ? (
         <form
           onSubmit={handleSendQuickReply}
-          className="mx-4 mb-2 flex items-center gap-2 rounded-full bg-[var(--color-stage-surface)] p-1.5 lg:hidden"
+          className="fixed inset-x-4 z-50 flex items-center gap-2 rounded-full bg-[var(--color-stage-surface)] p-1.5 shadow-xl transition-[bottom] duration-150 ease-out lg:hidden"
+          style={{
+            bottom:
+              keyboardOffset > 0
+                ? `${keyboardOffset + 12}px`
+                : 'calc(84px + env(safe-area-inset-bottom))',
+          }}
         >
           <input
             type="text"

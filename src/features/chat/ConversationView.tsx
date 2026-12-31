@@ -29,6 +29,7 @@ import { Button } from '../../ui/Button';
 import { Skeleton } from '../../ui/Skeleton';
 import { compressImageFile } from '../auth/imageCompress';
 import { getSupabaseClient, invokeAuthedApi } from '../auth/supabase';
+import { useVisualViewportKeyboardOffset } from './useVisualViewportOffset';
 
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
 
@@ -73,6 +74,7 @@ export function ConversationView({
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const keyboardOffset = useVisualViewportKeyboardOffset();
   const channelRef = useRef<ReturnType<NonNullable<typeof client>['channel']> | null>(
     null,
   );
@@ -612,7 +614,15 @@ export function ConversationView({
       </div>
 
       {/* Composer */}
-      <footer className="bg-[var(--color-surface)] p-3">
+      <footer
+        className="shrink-0 bg-[var(--color-surface)] p-3 transition-[padding] duration-150 ease-out"
+        style={{
+          paddingBottom:
+            keyboardOffset > 0
+              ? `${keyboardOffset + 12}px`
+              : 'max(12px, env(safe-area-inset-bottom))',
+        }}
+      >
         {uploadError ? (
           <p role="alert" className="mb-2 text-[13px] text-[var(--color-red)]">
             {uploadError}
