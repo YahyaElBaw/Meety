@@ -11,7 +11,7 @@ export default defineConfig({
       strategies: 'injectManifest',
       srcDir: 'src',
       filename: 'sw.ts',
-      registerType: 'autoUpdate',
+      registerType: 'prompt',
       devOptions: {
         enabled: true,
         type: 'module',
@@ -52,6 +52,11 @@ export default defineConfig({
     host: true,
     port: 5173,
     // Allow Cloudflare Tunnel (*.trycloudflare.com) and custom tunnel hosts for iPhone HTTPS testing
+    allowedHosts: true,
+  },
+  preview: {
+    host: true,
+    port: 5173,
     allowedHosts: true,
   },
 });
