@@ -13,6 +13,12 @@ interface PushPayload {
   callId?: string;
 }
 
+self.addEventListener('message', (event) => {
+  if (event.data && (event.data as { type?: string }).type === 'SKIP_WAITING') {
+    void self.skipWaiting();
+  }
+});
+
 self.addEventListener('push', (event) => {
   let payload: PushPayload = {};
   if (event.data) {

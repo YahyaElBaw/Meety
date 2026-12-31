@@ -1,6 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Session } from '@supabase/supabase-js';
+import {
+  clearAllSavedAppCache,
+  readCachedProfile,
+  writeCachedProfile,
+} from '../../core/queryPersistence';
 import { getSupabaseClient, invokeAuthedApi } from './supabase';
 
 export interface UserProfile {
@@ -79,6 +84,10 @@ export function useAuth() {
   const [sessionReady, setSessionReady] = useState(
     () => !client || !hasPendingAuthInUrlOrStorage(),
   );
+  const [cachedProfile] = useState<UserProfile | null>(() =>
+    hasPendingAuthInUrlOrStorage() ? readCachedProfile() : null,
+  );
+  const currentUserIdRef = useRef<string | null>(cachedProfile?.id ?? null);
 
   useEffect(() => {
     if (!client) return;
@@ -87,11 +96,8 @@ export function useAuth() {
     void client.auth.getSession().then(({ data }) => {
       if (!active) return;
       if (data.session && !isSessionWithinOneMonth()) {
-        try {
-          window.localStorage.removeItem(SESSION_STARTED_KEY);
-        } catch {
-          // Ignore storage errors
-        }
+        clearAllSavedAppCache();
+        currentUserIdRef.current = null;
         void client.auth.signOut();
         setSession(null);
         setSessionReady(true);
@@ -99,6 +105,10 @@ export function useAuth() {
       }
       if (data.session) {
         recordSessionStartIfMissing();
+        currentUserIdRef.current = data.session.user.id;
+      } else {
+        currentUserIdRef.current = null;
+        writeCachedProfile(null);
       }
       setSession(data.session ?? null);
       setSessionReady(true);
@@ -107,22 +117,41 @@ export function useAuth() {
     const {
       data: { subscription },
     } = client.auth.onAuthStateChange((event, nextSession) => {
-      if (event === 'SIGNED_IN' && nextSession) {
+      if (!nextSession) {
+        currentUserIdRef.current = null;
+        clearAllSavedAppCache();
+        queryClient.clear();
+        setSession(null);
+        setSessionReady(true);
+        return;
+      }
+
+      const nextUserId = nextSession.user.id;
+      const isSameUser = currentUserIdRef.current === nextUserId;
+      currentUserIdRef.current = nextUserId;
+
+      if (event === 'SIGNED_IN' && !isSameUser) {
         try {
           window.localStorage.setItem(SESSION_STARTED_KEY, String(Date.now()));
         } catch {
           // Ignore storage errors
         }
+      } else {
+        recordSessionStartIfMissing();
       }
-      if (!nextSession) {
-        try {
-          window.localStorage.removeItem(SESSION_STARTED_KEY);
-        } catch {
-          // Ignore storage errors
+
+      // If the same user receives SIGNED_IN or TOKEN_REFRESHED on tab focus,
+      // only update the session object if the token actually changed.
+      setSession((prev) => {
+        if (
+          isSameUser &&
+          prev?.user?.id === nextUserId &&
+          prev?.access_token === nextSession.access_token
+        ) {
+          return prev;
         }
-        queryClient.removeQueries({ queryKey: ['profile'] });
-      }
-      setSession(nextSession);
+        return nextSession;
+      });
       setSessionReady(true);
     });
 
@@ -138,6 +167,10 @@ export function useAuth() {
   const profileQuery = useQuery<UserProfile | null>({
     queryKey: ['profile', userId],
     enabled: Boolean(client && userId && accessToken),
+    initialData:
+      cachedProfile && userId && cachedProfile.id === userId
+        ? cachedProfile
+        : undefined,
     queryFn: async () => {
       if (!accessToken) return null;
       const res = await invokeAuthedApi<ProfileApiResponse>(
@@ -145,22 +178,27 @@ export function useAuth() {
         { action: 'me' },
         accessToken,
       );
-      return {
+      const loaded: UserProfile = {
         id: res.profile.id,
         username: res.profile.username,
         display_name: res.profile.displayName,
         avatar_path: res.profile.avatarPath,
         avatar_url: res.profile.avatarUrl,
       };
+      writeCachedProfile(loaded);
+      return loaded;
     },
   });
+
+  const effectiveProfile =
+    profileQuery.data ?? (!sessionReady ? cachedProfile : null);
 
   return {
     client,
     session,
     sessionReady,
-    profile: profileQuery.data ?? null,
-    profileLoading: profileQuery.isLoading,
+    profile: effectiveProfile,
+    profileLoading: profileQuery.isPending && !effectiveProfile,
     refetchProfile: profileQuery.refetch,
   };
 }

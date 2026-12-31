@@ -67,7 +67,13 @@ export function ConversationView({
       return [];
     }
   });
-  const [draft, setDraft] = useState('');
+  const [draft, setDraft] = useState(() => {
+    try {
+      return window.localStorage.getItem(`meety-draft-${conversation.id}`) ?? '';
+    } catch {
+      return '';
+    }
+  });
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [typingUsers, setTypingUsers] = useState<Record<string, string>>({});
   const [signedUrls, setSignedUrls] = useState<Record<string, string>>({});
@@ -79,6 +85,19 @@ export function ConversationView({
     null,
   );
   const lastTypingSentRef = useRef(0);
+
+  // Persist draft across tab switches and offline reloads
+  useEffect(() => {
+    try {
+      if (!draft) {
+        window.localStorage.removeItem(`meety-draft-${conversation.id}`);
+      } else {
+        window.localStorage.setItem(`meety-draft-${conversation.id}`, draft);
+      }
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [conversation.id, draft]);
 
   // Persist outbox across offline reloads
   useEffect(() => {

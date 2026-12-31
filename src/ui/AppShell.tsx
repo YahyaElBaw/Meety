@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useState } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { MessageSquare, Settings, Users, Video } from 'lucide-react';
 import type { CallType } from '../core/callStateMachine';
@@ -6,6 +6,11 @@ import {
   getConversationDisplay,
   type ConversationSummary,
 } from '../core/chatTypes';
+import {
+  readSavedNavState,
+  writeSavedActiveTab,
+  writeSavedConversationId,
+} from '../core/queryPersistence';
 import { getPublicConfig, invokeAuthedApi } from '../features/auth/supabase';
 import type { UserProfile } from '../features/auth/useAuth';
 import { useCallStore, type SelectedDevices } from '../features/calls/callStore';
@@ -16,6 +21,7 @@ import {
 import { ChatList } from '../features/chat/ChatList';
 import { ConversationView } from '../features/chat/ConversationView';
 import { useOnlineUsers } from '../features/chat/usePresence';
+import { usePwaUpdate } from '../features/pwa/usePwaUpdate';
 import { strings } from '../strings/en';
 import { Avatar } from './Avatar';
 import { BrandLogo } from './BrandLogo';
@@ -60,32 +66,71 @@ interface AppShellProps {
 
 export function AppShell({ profile }: AppShellProps) {
   const queryClient = useQueryClient();
-  const [activeTab, setActiveTab] = useState<NavTab>('meet');
-  const [selectedConversationId, setSelectedConversationId] = useState<
+  const initialNav = useRef(readSavedNavState());
+  const [activeTab, setActiveTabState] = useState<NavTab>(
+    initialNav.current.activeTab,
+  );
+  const [selectedConversationId, setSelectedConversationIdState] = useState<
     string | null
-  >(null);
+  >(initialNav.current.selectedConversationId);
   const [isOnline, setIsOnline] = useState(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true,
   );
   const [startingCall, setStartingCall] = useState(false);
   const [startCallError, setStartCallError] = useState<string | null>(null);
+  const lastHiddenAtRef = useRef<number | null>(null);
+
+  const setActiveTab = (tab: NavTab) => {
+    setActiveTabState(tab);
+    writeSavedActiveTab(tab);
+  };
+
+  const setSelectedConversationId = (id: string | null) => {
+    setSelectedConversationIdState(id);
+    writeSavedConversationId(id);
+  };
 
   const onlineUsers = useOnlineUsers(profile.id);
   useCallSignaling(profile.id);
 
   const callState = useCallStore();
   const publicConfig = getPublicConfig();
+  const { updateReady, applyUpdate, dismissUpdate } = usePwaUpdate();
 
   useEffect(() => {
-    const onOnline = () => setIsOnline(true);
+    const catchUpQueries = () => {
+      void queryClient.invalidateQueries({ queryKey: ['conversations'] });
+      void queryClient.invalidateQueries({ queryKey: ['meetings'] });
+      void queryClient.invalidateQueries({ queryKey: ['contacts'] });
+      void queryClient.invalidateQueries({ queryKey: ['calls'] });
+    };
+
+    const onOnline = () => {
+      setIsOnline(true);
+      catchUpQueries();
+    };
     const onOffline = () => setIsOnline(false);
+    const onVisibility = () => {
+      if (document.hidden) {
+        lastHiddenAtRef.current = Date.now();
+      } else if (
+        lastHiddenAtRef.current !== null &&
+        Date.now() - lastHiddenAtRef.current > 60_000
+      ) {
+        lastHiddenAtRef.current = null;
+        catchUpQueries();
+      }
+    };
+
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, []);
+  }, [queryClient]);
 
   const conversationsQuery = useQuery<{ conversations: ConversationSummary[] }>(
     {
@@ -234,71 +279,73 @@ export function AppShell({ profile }: AppShellProps) {
   ];
 
   const renderDesktopCenter = () => {
-    if (activeTab === 'settings') {
-      return <SettingsView profile={profile} />;
-    }
-    if (activeTab === 'people') {
-      return (
-        <PeopleView
-          onlineUsers={onlineUsers}
-          onOpenDirectChat={(id) => createDirectMutation.mutate(id)}
-        />
-      );
-    }
-    if (activeTab === 'meet') {
-      return (
-        <MeetHomeView
-          currentUserId={profile.id}
-          onJoinMeetingAsHost={(res) => {
-            const livekitUrl = res.url || publicConfig.livekitUrl;
-            callState.startOutgoing(
-              {
-                callId: res.meetingId,
-                conversationId: '',
-                roomName: res.roomName,
-                callType: 'video',
-                peerId: 'meeting',
-                peerName: res.title,
-                peerAvatarUrl: null,
-              },
-              res.token,
-              livekitUrl,
-              {},
-            );
-            callState.acceptIncoming(res.token, livekitUrl);
-          }}
-          onCallBack={(item) => {
-            setStartCallError(null);
-            callState.openPreCall({
-              conversationId: item.conversationId,
-              peerId: item.peer.id,
-              peerName: item.peer.displayName,
-              peerAvatarUrl: item.peer.avatarUrl,
-              callType: item.type,
-            });
-          }}
-        />
-      );
-    }
-    if (activeConversation) {
-      return (
-        <ConversationView
-          conversation={activeConversation}
-          currentUserId={profile.id}
-          currentUserName={profile.display_name || profile.username || 'User'}
-          onlineUsers={onlineUsers}
-          onStartCall={(type) =>
-            openPreCallForConversation(activeConversation, type)
-          }
-        />
-      );
-    }
     return (
-      <EmptyState
-        icon={<MessageSquare className="h-6 w-6" aria-hidden="true" />}
-        title={strings.chat.selectConversationTitle}
-        description={strings.chat.selectConversationBody}
-      />
+      <>
+        <div className={activeTab === 'meet' ? 'h-full' : 'hidden'}>
+          <MeetHomeView
+            currentUserId={profile.id}
+            onJoinMeetingAsHost={(res) => {
+              const livekitUrl = res.url || publicConfig.livekitUrl;
+              callState.startOutgoing(
+                {
+                  callId: res.meetingId,
+                  conversationId: '',
+                  roomName: res.roomName,
+                  callType: 'video',
+                  peerId: 'meeting',
+                  peerName: res.title,
+                  peerAvatarUrl: null,
+                },
+                res.token,
+                livekitUrl,
+                {},
+              );
+              callState.acceptIncoming(res.token, livekitUrl);
+            }}
+            onCallBack={(item) => {
+              setStartCallError(null);
+              callState.openPreCall({
+                conversationId: item.conversationId,
+                peerId: item.peer.id,
+                peerName: item.peer.displayName,
+                peerAvatarUrl: item.peer.avatarUrl,
+                callType: item.type,
+              });
+            }}
+          />
+        </div>
+
+        <div className={activeTab === 'people' ? 'h-full' : 'hidden'}>
+          <PeopleView
+            onlineUsers={onlineUsers}
+            onOpenDirectChat={(id) => createDirectMutation.mutate(id)}
+          />
+        </div>
+
+        <div className={activeTab === 'settings' ? 'h-full' : 'hidden'}>
+          <SettingsView profile={profile} />
+        </div>
+
+        <div className={activeTab === 'chats' ? 'h-full' : 'hidden'}>
+          {activeConversation ? (
+            <ConversationView
+              conversation={activeConversation}
+              currentUserId={profile.id}
+              currentUserName={profile.display_name || profile.username || 'User'}
+              onlineUsers={onlineUsers}
+              onStartCall={(type) =>
+                openPreCallForConversation(activeConversation, type)
+              }
+            />
+          ) : (
+            <EmptyState
+              icon={<MessageSquare className="h-6 w-6" aria-hidden="true" />}
+              title={strings.chat.selectConversationTitle}
+              description={strings.chat.selectConversationBody}
+            />
+          )}
+        </div>
+      </>
     );
   };
 
@@ -337,6 +384,7 @@ export function AppShell({ profile }: AppShellProps) {
 
   return (
     <div
+      data-testid="app-shell"
       className="flex h-[100dvh] w-full flex-col overflow-hidden bg-[var(--color-bg)] text-[var(--color-text)]"
       style={{
         paddingTop: 'env(safe-area-inset-top)',
@@ -344,6 +392,31 @@ export function AppShell({ profile }: AppShellProps) {
         paddingInlineEnd: 'env(safe-area-inset-right)',
       }}
     >
+      {updateReady && callState.status === 'idle' ? (
+        <div
+          role="status"
+          className="flex items-center justify-between gap-3 bg-[var(--color-cobalt)] px-4 py-2 text-[13px] text-white"
+        >
+          <span>A new version is ready</span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={applyUpdate}
+              className="min-h-[32px] cursor-pointer rounded-[8px] bg-white px-3 text-[13px] font-semibold text-[var(--color-ink)]"
+            >
+              Update
+            </button>
+            <button
+              type="button"
+              onClick={dismissUpdate}
+              className="min-h-[32px] cursor-pointer rounded-[8px] px-2 text-[13px] text-white/90 hover:text-white"
+            >
+              Later
+            </button>
+          </div>
+        </div>
+      ) : null}
+
       {!isOnline ? (
         <div
           role="status"

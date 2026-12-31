@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, useRef } from 'react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider } from '@tanstack/react-query';
 import {
   BrowserRouter,
   Navigate,
@@ -7,6 +7,7 @@ import {
   Routes,
   useNavigate,
 } from 'react-router-dom';
+import { createAppQueryClient } from './core/queryPersistence';
 import { ProfileSetupPage } from './features/auth/ProfileSetupPage';
 import { invokeAuthedApi } from './features/auth/supabase';
 import { useAuth } from './features/auth/useAuth';
@@ -29,7 +30,7 @@ const PreJoinPage = lazy(() =>
   })),
 );
 
-const queryClient = new QueryClient();
+const queryClient = createAppQueryClient();
 
 function AuthenticatedApp({ children }: { children?: React.ReactNode }) {
   const navigate = useNavigate();
@@ -79,7 +80,7 @@ function AuthenticatedApp({ children }: { children?: React.ReactNode }) {
       });
   }, [children, navigate, profile?.username, session]);
 
-  if (!sessionReady || (session && profileLoading)) {
+  if (!profile && (!sessionReady || (session && profileLoading))) {
     return (
       <div className="flex min-h-[100dvh] items-center justify-center p-4">
         <Card className="w-full max-w-md space-y-3 p-6">
@@ -91,7 +92,7 @@ function AuthenticatedApp({ children }: { children?: React.ReactNode }) {
     );
   }
 
-  if (!session) {
+  if (!session && !profile) {
     return <WelcomePage />;
   }
 
