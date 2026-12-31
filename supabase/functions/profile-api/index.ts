@@ -15,6 +15,7 @@ interface ProfileDoc {
 
 const ActionSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('me') }),
+  z.object({ action: z.literal('getAvatarUploadUrl') }),
   z.object({
     action: z.literal('upsert'),
     username: z
@@ -94,6 +95,32 @@ Deno.serve(async (req: Request) => {
             avatarUrl,
           },
         },
+        200,
+        origin,
+      );
+    }
+
+    if (parsed.data.action === 'getAvatarUploadUrl') {
+      const service = getServiceSupabase();
+      const { error: bucketErr } = await service.storage.getBucket('avatars');
+      if (bucketErr) {
+        await service.storage.createBucket('avatars', {
+          public: false,
+          fileSizeLimit: 10 * 1024 * 1024,
+        });
+      }
+
+      const targetPath = `${user.userId}/avatar.jpg`;
+      const { data, error } = await service.storage
+        .from('avatars')
+        .createSignedUploadUrl(targetPath, { upsert: true });
+
+      if (error || !data) {
+        return jsonResponse({ error: 'Could not prepare avatar upload.' }, 500, origin);
+      }
+
+      return jsonResponse(
+        { storagePath: targetPath, signedUrl: data.signedUrl },
         200,
         origin,
       );

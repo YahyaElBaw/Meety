@@ -49,7 +49,6 @@ function AuthenticatedApp({ children }: { children?: React.ReactNode }) {
   if (!profile || !profile.username) {
     return (
       <ProfileSetupPage
-        userId={session.user.id}
         initialProfile={profile}
         onComplete={refetchProfile}
       />

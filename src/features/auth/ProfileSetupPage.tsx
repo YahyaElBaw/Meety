@@ -16,13 +16,11 @@ import { getSupabaseClient, invokeAuthedApi } from './supabase';
 import type { UserProfile } from './useAuth';
 
 interface ProfileSetupPageProps {
-  userId: string;
   initialProfile: UserProfile | null;
   onComplete: () => Promise<unknown>;
 }
 
 export function ProfileSetupPage({
-  userId,
   initialProfile,
   onComplete,
 }: ProfileSetupPageProps) {
@@ -64,15 +62,20 @@ export function ProfileSetupPage({
 
       if (avatarFile) {
         const compressed = await compressAvatarImage(avatarFile);
-        const targetPath = `${userId}/avatar.jpg`;
-        const { error: uploadError } = await client.storage
-          .from('avatars')
-          .upload(targetPath, compressed, {
-            contentType: 'image/jpeg',
-            upsert: true,
-          });
-        if (uploadError) throw uploadError;
-        avatarPath = targetPath;
+        const prep = await invokeAuthedApi<{
+          storagePath: string;
+          signedUrl: string;
+        }>('profile-api', { action: 'getAvatarUploadUrl' });
+
+        const uploadRes = await fetch(prep.signedUrl, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'image/jpeg' },
+          body: compressed,
+        });
+        if (!uploadRes.ok) {
+          throw new Error('Avatar upload failed');
+        }
+        avatarPath = prep.storagePath;
       }
 
       await invokeAuthedApi('profile-api', {
