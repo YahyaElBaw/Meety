@@ -40,6 +40,7 @@ function AuthenticatedApp({ children }: { children?: React.ReactNode }) {
     sessionReady,
     profile,
     profileLoading,
+    profileError,
     refetchProfile,
   } = useAuth();
 
@@ -94,6 +95,30 @@ function AuthenticatedApp({ children }: { children?: React.ReactNode }) {
 
   if (!session && !profile) {
     return <WelcomePage />;
+  }
+
+  if (session && !profile && profileError) {
+    return (
+      <div className="flex min-h-[100dvh] items-center justify-center p-4">
+        <Card className="w-full max-w-md space-y-3 p-6">
+          <h1 className="text-[19px] font-semibold">
+            Could not load your profile
+          </h1>
+          <p className="text-[14px] text-[var(--color-text-muted)]">
+            {profileError instanceof Error
+              ? profileError.message
+              : 'Please check your connection and try again.'}
+          </p>
+          <button
+            type="button"
+            onClick={() => void refetchProfile()}
+            className="min-h-[44px] cursor-pointer rounded-[12px] bg-[var(--color-cobalt)] px-4 text-[15px] font-medium text-white"
+          >
+            Retry
+          </button>
+        </Card>
+      </div>
+    );
   }
 
   if (!profile || !profile.username) {

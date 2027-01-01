@@ -16,6 +16,7 @@ export function isOriginAllowed(origin: string | null): boolean {
     if (
       url.protocol === 'https:' &&
       (url.hostname.endsWith('.trycloudflare.com') ||
+        url.hostname.endsWith('.vercel.app') ||
         url.hostname.endsWith('.pages.dev') ||
         url.hostname.endsWith('.workers.dev'))
     ) {

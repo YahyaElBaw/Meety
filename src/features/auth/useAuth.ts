@@ -199,6 +199,7 @@ export function useAuth() {
     sessionReady,
     profile: effectiveProfile,
     profileLoading: profileQuery.isPending && !effectiveProfile,
+    profileError: profileQuery.isError ? profileQuery.error : null,
     refetchProfile: profileQuery.refetch,
   };
 }
