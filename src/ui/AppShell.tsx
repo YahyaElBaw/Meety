@@ -33,6 +33,7 @@ import { strings } from '../strings/en';
 import { Avatar } from './Avatar';
 import { BrandLogo } from './BrandLogo';
 import { EmptyState } from './EmptyState';
+import { PullToRefresh } from './PullToRefresh';
 
 const ActiveCallView = lazy(() =>
   import('../features/calls/ActiveCallView').then((m) => ({
@@ -711,22 +712,37 @@ export function AppShell({ profile }: AppShellProps) {
       </div>
       ) : (
         <>
-          <main className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-            {!activeConversation || activeTab !== 'chats' ? (
-              <header className="flex items-center justify-between bg-[var(--color-surface)] px-4 py-3">
-                <BrandLogo variant="wordmark" />
-                <Avatar
-                  src={profile.avatar_url}
-                  name={profile.display_name || profile.username || '?'}
-                  size="sm"
-                  online
-                />
-              </header>
-            ) : null}
-            <div className="min-h-0 flex-1">
-              <Suspense fallback={null}>{renderMobileContent()}</Suspense>
-            </div>
-          </main>
+          <PullToRefresh
+            disabled={callState.status !== 'idle'}
+            onRefresh={async () => {
+              await Promise.all([
+                queryClient.invalidateQueries({ queryKey: ['profile'] }),
+                queryClient.invalidateQueries({ queryKey: ['conversations'] }),
+                queryClient.invalidateQueries({ queryKey: ['meetings'] }),
+                queryClient.invalidateQueries({ queryKey: ['contacts'] }),
+                queryClient.invalidateQueries({ queryKey: ['calls'] }),
+                queryClient.invalidateQueries({ queryKey: ['calls-history'] }),
+              ]);
+            }}
+            className="flex min-h-0 flex-1 flex-col overflow-y-auto"
+          >
+            <main className="flex min-h-0 flex-1 flex-col">
+              {!activeConversation || activeTab !== 'chats' ? (
+                <header className="flex items-center justify-between bg-[var(--color-surface)] px-4 py-3">
+                  <BrandLogo variant="wordmark" />
+                  <Avatar
+                    src={profile.avatar_url}
+                    name={profile.display_name || profile.username || '?'}
+                    size="sm"
+                    online
+                  />
+                </header>
+              ) : null}
+              <div className="min-h-0 flex-1">
+                <Suspense fallback={null}>{renderMobileContent()}</Suspense>
+              </div>
+            </main>
+          </PullToRefresh>
 
           {!activeConversation || activeTab !== 'chats' ? (
             <nav
